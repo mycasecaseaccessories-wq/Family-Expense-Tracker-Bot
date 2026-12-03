@@ -3,13 +3,19 @@ from aiogram import F, Router
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message, BufferedInputFile
+from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 from app.db import Category
 from app.keyboards import main_menu
 from app.states import AddTransaction, EditTransaction
-from app.services import (add_transaction, delete_transaction, excel_file, get_user_transactions,
-                          parse_amount, register_user, summary, update_amount)
+from app.services import (
+    add_transaction, delete_transaction, excel_file, get_transaction,
+    get_user_transactions, parse_amount, register_user, summary, update_transaction,
+)
+
+router = Router()
+router.message.filter(F.chat.type == "private")
+
 
 class EnsureRegisteredMiddleware(BaseMiddleware):
     async def __call__(self, handler, event: Message, data: dict):
@@ -18,48 +24,60 @@ class EnsureRegisteredMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
-router = Router()
-# Enforce private-chat-only behavior and register every private-chat user automatically.
-router.message.filter(F.chat.type == "private")
 router.message.middleware(EnsureRegisteredMiddleware())
+
 
 def uid(message: Message) -> int:
     return message.from_user.id
 
-async def ensure_user(message: Message, session):
-    await register_user(session, uid(message), message.from_user.first_name or "")
+
+async def begin_add(message: Message, state: FSMContext, kind: str):
+    await state.clear()
+    await state.update_data(kind=kind)
+    await state.set_state(AddTransaction.amount)
+    label = "အသုံးစရိတ်" if kind == "expense" else "ဝင်ငွေ"
+    await message.answer(f"{label} ပမာဏထည့်ပါ။ ဥပမာ - 5000")
+
 
 @router.message(CommandStart())
 async def start(message: Message, session):
-    if message.chat.type != "private":
-        return
-    await ensure_user(message, session)
     await message.answer(
-        "မင်္ဂလာပါ 👋\nသင့်ရဲ့ ကိုယ်ပိုင် ဝင်ငွေ/အသုံးစရိတ်စာရင်းကို ဒီ Bot မှာ သီးသန့်မှတ်တမ်းတင်နိုင်ပါတယ်။\n\n"
-        "➕ အသုံးစရိတ် သို့မဟုတ် 💰 ဝင်ငွေ ကိုနှိပ်ပြီး စတင်ပါ။",
+        "မင်္ဂလာပါ 👋\nသင့်ကိုယ်ပိုင် ဝင်ငွေ/အသုံးစရိတ်ကို သီးသန့်မှတ်တမ်းတင်နိုင်ပါတယ်။\n\n"
+        "အောက်ပါ Menu မှ လုပ်ဆောင်ချက်ကို ရွေးပါ။ /help ဖြင့် အသုံးပြုပုံကြည့်နိုင်ပါတယ်။",
         reply_markup=main_menu(),
     )
+
+
+@router.message(Command("help"))
+async def help_command(message: Message):
+    await message.answer(
+        "📘 အသုံးပြုပုံ\n"
+        "➕ အသုံးစရိတ် / 💰 ဝင်ငွေ - စာရင်းအသစ်ထည့်ရန်\n"
+        "/today - ဒီနေ့စာရင်း\n/month - လစဉ်စာရင်း\n"
+        "/history - နောက်ဆုံးမှတ်တမ်း 20 ခု\n/categories - Category ကြည့်ရန်\n"
+        "/edit ID - စာရင်းပြင်ရန်\n/delete ID - စာရင်းဖျက်ရန်\n"
+        "/export - Excel ထုတ်ရန်\n/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
+        reply_markup=main_menu(),
+    )
+
 
 @router.message(Command("cancel"))
 async def cancel(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("လုပ်ဆောင်မှုကို ပယ်ဖျက်လိုက်ပါပြီ။", reply_markup=main_menu())
 
-async def begin_add(message: Message, state: FSMContext, kind: str):
-    await state.clear()
-    await state.update_data(kind=kind)
-    await state.set_state(AddTransaction.amount)
-    await message.answer("ငွေပမာဏ ထည့်ပါ။ ဥပမာ - 5000")
 
-@router.message(F.text.in_({"➕ အသုံးစရိတ်", "/add"}))
+@router.message(Command("add"))
+@router.message(F.text == "➕ အသုံးစရိတ်")
 async def begin_expense(message: Message, state: FSMContext):
-    if message.chat.type == "private":
-        await begin_add(message, state, "expense")
+    await begin_add(message, state, "expense")
 
+
+@router.message(Command("income"))
 @router.message(F.text == "💰 ဝင်ငွေ")
 async def begin_income(message: Message, state: FSMContext):
-    if message.chat.type == "private":
-        await begin_add(message, state, "income")
+    await begin_add(message, state, "income")
+
 
 @router.message(AddTransaction.amount)
 async def amount_step(message: Message, state: FSMContext):
@@ -70,29 +88,30 @@ async def amount_step(message: Message, state: FSMContext):
         return
     await state.update_data(amount=str(amount))
     await state.set_state(AddTransaction.currency)
-    await message.answer("ငွေကြေးရွေးပါ။\n/MMK - မြန်မာကျပ်\n/THB - ထိုင်းဘတ်")
+    await message.answer("ငွေကြေးရွေးပါ။ MMK သို့မဟုတ် THB ဟု ရိုက်ပါ။")
+
 
 @router.message(AddTransaction.currency)
 async def currency_step(message: Message, state: FSMContext):
     currency = (message.text or "").strip().upper().replace("/", "")
     if currency not in ("MMK", "THB"):
-        await message.answer("MMK သို့မဟုတ် THB ကို ရွေးပါ။")
+        await message.answer("MMK သို့မဟုတ် THB ကိုသာ ရွေးပါ။")
         return
     await state.update_data(currency=currency)
-    data = await state.get_data()
     await state.set_state(AddTransaction.category)
-    await message.answer("အမျိုးအစားအမည် ရိုက်ထည့်ပါ။ /categories ဖြင့် ကြည့်နိုင်ပါတယ်။")
+    await message.answer("Category အမည်ရိုက်ပါ။ ဥပမာ - စားသောက်စရိတ်၊ လစာ")
+
 
 @router.message(AddTransaction.category)
-async def category_step(message: Message, state: FSMContext, session):
+async def category_step(message: Message, state: FSMContext):
     category = (message.text or "").strip()
     if not category or len(category) > 64:
-        await message.answer("အမျိုးအစားအမည် 1-64 လုံး ထည့်ပါ။")
+        await message.answer("Category အမည်ကို 1 မှ 64 လုံးအတွင်း ထည့်ပါ။")
         return
-    data = await state.get_data()
     await state.update_data(category=category)
     await state.set_state(AddTransaction.note)
-    await message.answer("မှတ်ချက် ထည့်ပါ။ မလိုပါက - ဟု ရိုက်ပါ။")
+    await message.answer("မှတ်ချက်ထည့်ပါ။ မလိုပါက - ဟု ရိုက်ပါ။")
+
 
 @router.message(AddTransaction.note)
 async def note_step(message: Message, state: FSMContext, session):
@@ -100,9 +119,14 @@ async def note_step(message: Message, state: FSMContext, session):
     note = (message.text or "").strip()
     if note == "-":
         note = ""
+    if len(note) > 500:
+        await message.answer("မှတ်ချက်သည် စာလုံး 500 ထက် မကျော်ရပါ။")
+        return
     try:
-        item = await add_transaction(session, uid(message), data["kind"],
-                    parse_amount(data["amount"]), data["currency"], data["category"], note)
+        item = await add_transaction(
+            session, uid(message), data["kind"], parse_amount(data["amount"]),
+            data["currency"], data["category"], note,
+        )
     except (ValueError, KeyError):
         await state.clear()
         await message.answer("စာရင်းသွင်းရာတွင် ပြဿနာရှိနေပါတယ်။ ပြန်စမ်းကြည့်ပါ။")
@@ -111,43 +135,59 @@ async def note_step(message: Message, state: FSMContext, session):
     label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
     await message.answer(
         f"✅ စာရင်းသွင်းပြီးပါပြီ\nအမျိုးအစား: {label}\nပမာဏ: {item.amount:,.2f} {item.currency}\n"
-        f"Category: {item.category}\nID: {item.id}", reply_markup=main_menu()
+        f"Category: {item.category}\nID: {item.id}",
+        reply_markup=main_menu(),
     )
+
 
 @router.message(Command("categories"))
 async def categories(message: Message, session):
-    await ensure_user(message, session)
-    rows = await session.scalars(select(Category).where(Category.user_id == uid(message)).order_by(Category.kind, Category.id))
-    await message.answer("\n".join(f"{r.kind}: {r.name}" for r in rows) or "အမျိုးအစား မရှိသေးပါ။")
+    rows = await session.scalars(
+        select(Category).where(Category.user_id == uid(message)).order_by(Category.kind, Category.id)
+    )
+    expenses, incomes = [], []
+    for row in rows:
+        (expenses if row.kind == "expense" else incomes).append(row.name)
+    await message.answer(
+        "📂 သင့် Category များ\n\nအသုံးစရိတ်\n"
+        + ("\n".join(f"• {name}" for name in expenses) or "မရှိသေးပါ")
+        + "\n\nဝင်ငွေ\n"
+        + ("\n".join(f"• {name}" for name in incomes) or "မရှိသေးပါ")
+        + "\n\nစာရင်းအသစ်ထည့်ရာတွင် Category အသစ်ရိုက်ထည့်ပါက အလိုအလျောက် သိမ်းပေးပါမယ်။"
+    )
+
 
 async def send_summary(message: Message, session, start: datetime, end: datetime, title: str):
     rows = await summary(session, uid(message), start, end)
+    totals = {(kind, currency): amount or 0 for kind, currency, amount in rows}
     lines = [title]
-    if not rows:
+    if not totals:
         lines.append("စာရင်းမရှိသေးပါ။")
-    for kind, currency, amount in rows:
-        label = "အသုံးစရိတ်" if kind == "expense" else "ဝင်ငွေ"
-        lines.append(f"{label}: {amount or 0:,.2f} {currency}")
+    for kind in ("income", "expense"):
+        for currency in ("MMK", "THB"):
+            amount = totals.get((kind, currency))
+            if amount is not None:
+                label = "ဝင်ငွေ" if kind == "income" else "အသုံးစရိတ်"
+                lines.append(f"{label}: {amount:,.2f} {currency}")
     await message.answer("\n".join(lines), reply_markup=main_menu())
+
 
 @router.message(Command("today"))
 @router.message(F.text == "📅 ဒီနေ့စာရင်း")
 async def today(message: Message, session, settings):
     now = datetime.now(settings.timezone)
     start = datetime.combine(now.date(), time.min, tzinfo=settings.timezone)
-    end = start + timedelta(days=1)
-    await send_summary(message, session, start, end, "📅 ဒီနေ့စာရင်း")
+    await send_summary(message, session, start, start + timedelta(days=1), "📅 ဒီနေ့စာရင်း")
+
 
 @router.message(Command("month"))
 @router.message(F.text == "🗓 လစဉ်စာရင်း")
 async def month(message: Message, session, settings):
     now = datetime.now(settings.timezone)
-    local_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    if now.month == 12:
-        next_month = local_start.replace(year=now.year + 1, month=1)
-    else:
-        next_month = local_start.replace(month=now.month + 1)
-    await send_summary(message, session, local_start, next_month, f"🗓 {now:%Y-%m} လစဉ်စာရင်း")
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+    await send_summary(message, session, start, end, f"🗓 {now:%Y-%m} လစဉ်စာရင်း")
+
 
 @router.message(Command("history"))
 @router.message(F.text == "📋 မှတ်တမ်း")
@@ -157,10 +197,12 @@ async def history(message: Message, session):
         await message.answer("မှတ်တမ်း မရှိသေးပါ။")
         return
     lines = ["📋 နောက်ဆုံးမှတ်တမ်းများ"]
-    for x in items:
-        lines.append(f"#{x.id} | {x.kind} | {x.amount:,.2f} {x.currency} | {x.category}")
+    for item in items:
+        label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
+        lines.append(f"#{item.id} | {label} | {item.amount:,.2f} {item.currency} | {item.category}")
     lines.append("\nပြင်ရန်: /edit ID\nဖျက်ရန်: /delete ID")
     await message.answer("\n".join(lines))
+
 
 @router.message(Command("edit"))
 async def edit_start(message: Message, session, state: FSMContext):
@@ -168,28 +210,66 @@ async def edit_start(message: Message, session, state: FSMContext):
     if len(parts) != 2 or not parts[1].isdigit():
         await message.answer("အသုံးပြုပုံ: /edit ID")
         return
-    item = await session.scalar(select(__import__("app.db", fromlist=["Transaction"]).Transaction).where(
-        __import__("app.db", fromlist=["Transaction"]).Transaction.id == int(parts[1]),
-        __import__("app.db", fromlist=["Transaction"]).Transaction.user_id == uid(message)))
+    item = await get_transaction(session, uid(message), int(parts[1]))
     if item is None:
         await message.answer("ဒီ ID ကို သင့်စာရင်းထဲမှာ မတွေ့ပါ။")
         return
     await state.clear()
     await state.update_data(transaction_id=item.id)
     await state.set_state(EditTransaction.amount)
-    await message.answer(f"#{item.id} အတွက် ပမာဏအသစ် ထည့်ပါ။")
+    await message.answer(f"#{item.id} ပမာဏအသစ်ထည့်ပါ။")
+
 
 @router.message(EditTransaction.amount)
-async def edit_amount_step(message: Message, session, state: FSMContext):
+async def edit_amount_step(message: Message, state: FSMContext):
     try:
         amount = parse_amount(message.text or "")
     except ValueError as exc:
         await message.answer(str(exc))
         return
+    await state.update_data(amount=str(amount))
+    await state.set_state(EditTransaction.currency)
+    await message.answer("ငွေကြေးအသစ်ထည့်ပါ။ MMK သို့မဟုတ် THB")
+
+
+@router.message(EditTransaction.currency)
+async def edit_currency_step(message: Message, state: FSMContext):
+    currency = (message.text or "").strip().upper().replace("/", "")
+    if currency not in ("MMK", "THB"):
+        await message.answer("MMK သို့မဟုတ် THB ကိုသာ ရွေးပါ။")
+        return
+    await state.update_data(currency=currency)
+    await state.set_state(EditTransaction.category)
+    await message.answer("Category အသစ်ထည့်ပါ။")
+
+
+@router.message(EditTransaction.category)
+async def edit_category_step(message: Message, state: FSMContext):
+    category = (message.text or "").strip()
+    if not category or len(category) > 64:
+        await message.answer("Category အမည်ကို 1 မှ 64 လုံးအတွင်း ထည့်ပါ။")
+        return
+    await state.update_data(category=category)
+    await state.set_state(EditTransaction.note)
+    await message.answer("မှတ်ချက်အသစ်ထည့်ပါ။ မလိုပါက - ဟု ရိုက်ပါ။")
+
+
+@router.message(EditTransaction.note)
+async def edit_note_step(message: Message, session, state: FSMContext):
+    note = (message.text or "").strip()
+    if note == "-":
+        note = ""
+    if len(note) > 500:
+        await message.answer("မှတ်ချက်သည် စာလုံး 500 ထက် မကျော်ရပါ။")
+        return
     data = await state.get_data()
-    ok = await update_amount(session, uid(message), data["transaction_id"], amount)
+    ok = await update_transaction(
+        session, uid(message), data["transaction_id"], parse_amount(data["amount"]),
+        data["currency"], data["category"], note,
+    )
     await state.clear()
-    await message.answer("✅ ပြင်ဆင်ပြီးပါပြီ။" if ok else "မှတ်တမ်းကို မတွေ့ပါ။")
+    await message.answer("✅ စာရင်းအချက်အလက်အားလုံး ပြင်ဆင်ပြီးပါပြီ။" if ok else "မှတ်တမ်းကို မတွေ့ပါ။")
+
 
 @router.message(Command("delete"))
 async def delete_cmd(message: Message, session):
@@ -197,16 +277,47 @@ async def delete_cmd(message: Message, session):
     if len(parts) != 2 or not parts[1].isdigit():
         await message.answer("အသုံးပြုပုံ: /delete ID")
         return
-    ok = await delete_transaction(session, uid(message), int(parts[1]))
-    await message.answer("🗑 ဖျက်ပြီးပါပြီ။" if ok else "မှတ်တမ်းကို မတွေ့ပါ။")
+    item = await get_transaction(session, uid(message), int(parts[1]))
+    if item is None:
+        await message.answer("ဒီ ID ကို သင့်စာရင်းထဲမှာ မတွေ့ပါ။")
+        return
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="ဖျက်မယ်", callback_data=f"delete:{item.id}"),
+        InlineKeyboardButton(text="မဖျက်တော့ပါ", callback_data="delete:cancel"),
+    ]])
+    await message.answer(
+        f"#{item.id} | {item.amount:,.2f} {item.currency} | {item.category}\nဒီစာရင်းကို ဖျက်မှာ သေချာပါသလား။",
+        reply_markup=keyboard,
+    )
+
+
+@router.callback_query(F.data.startswith("delete:"))
+async def delete_confirm(callback: CallbackQuery, session):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer()
+        return
+    action = callback.data.split(":", 1)[1]
+    if action == "cancel":
+        await callback.message.edit_text("ဖျက်ခြင်းကို ပယ်ဖျက်လိုက်ပါပြီ။")
+        await callback.answer()
+        return
+    if not action.isdigit():
+        await callback.answer("မမှန်ကန်သော Request", show_alert=True)
+        return
+    ok = await delete_transaction(session, callback.from_user.id, int(action))
+    await callback.message.edit_text("🗑 စာရင်းဖျက်ပြီးပါပြီ။" if ok else "ဒီစာရင်းကို ဖျက်ခွင့်မရှိပါ သို့မဟုတ် မတွေ့ပါ။")
+    await callback.answer()
+
 
 @router.message(Command("export"))
 @router.message(F.text == "📊 Excel ထုတ်ရန်")
-async def export(message: Message, session):
+async def export(message: Message, session, settings):
     items = await get_user_transactions(session, uid(message), 10000)
     if not items:
         await message.answer("Export လုပ်ရန် မှတ်တမ်းမရှိသေးပါ။")
         return
-    data = excel_file(items)
-    await message.answer_document(BufferedInputFile(data.read(), filename="my_expenses.xlsx"),
-                                  caption="သင့်ကိုယ်ပိုင်စာရင်း Excel ဖိုင်")
+    data = excel_file(items, settings.timezone)
+    await message.answer_document(
+        BufferedInputFile(data.read(), filename="my_expenses.xlsx"),
+        caption=f"သင့်ကိုယ်ပိုင်စာရင်း Excel ဖိုင် ({len(items)} records)",
+    )
