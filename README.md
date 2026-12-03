@@ -1,45 +1,55 @@
 # Family Expense Tracker Bot
 
-A private-chat Telegram expense and income tracker with isolated per-user records, MMK/THB support, daily/monthly summaries, categories, editing/deleting, and Excel export.
+Private-chat Telegram income and expense tracker. Each Telegram account has isolated records.
 
-## Stack
-- Python 3.11
-- aiogram 3
-- PostgreSQL + SQLAlchemy async
-- Docker Compose
-
-## Features
-- Telegram ID auto-registration
-- Every transaction is scoped to the authenticated Telegram user
-- Income and expense records in MMK or THB (kept as separate currencies)
-- Daily and monthly reports
-- Category management (built-in defaults)
-- Edit and delete transactions
-- Export personal transactions to XLSX
-- No group-chat processing; private chats only
-
-## Quick start
-1. Create a Telegram bot with BotFather and copy its token.
-2. Copy `.env.example` to `.env` and set `BOT_TOKEN` and a strong `POSTGRES_PASSWORD`.
-3. Run `docker compose up --build -d`.
-4. Open the bot in Telegram and send `/start`.
+## Included features
+- Telegram ID based automatic registration
+- Private-chat-only message handlers (group chats are ignored)
+- Separate per-user database records
+- Income and expense records
+- MMK and THB stored separately; no automatic exchange conversion
+- Built-in categories and automatic saving of custom categories
+- Daily and monthly summaries in the configured timezone
+- Recent transaction history
+- Edit amount, currency, category and note
+- Delete with confirmation; ownership checked by Telegram user ID
+- Personal XLSX export (up to the latest 10,000 records)
+- /cancel to cancel an in-progress flow
 
 ## Commands
-- `/start` - register and show menu
-- `/add` - add an income or expense
-- `/today` - today's summary
-- `/month` - current month's summary
-- `/history` - recent transactions
-- `/categories` - show categories
-- `/export` - export your records to Excel
-- `/cancel` - cancel the current action
+- /start, /help
+- /add or menu button: add expense
+- /income or menu button: add income
+- /today, /month
+- /history, /categories
+- /edit ID, /delete ID
+- /export
+- /cancel
 
-## Security notes
-- The bot accepts messages only in private chats.
-- Telegram's numeric user ID is the account identity; usernames are not used for authorization.
-- Database queries for transactions always include the authenticated `user_id`.
-- Never commit `.env`, bot tokens, database passwords, or production backups.
-- Configure a private backup destination before production use.
+## Setup
+1. Create a bot with Telegram BotFather.
+2. Copy .env.example to .env.
+3. Set BOT_TOKEN, POSTGRES_PASSWORD, and ensure DATABASE_URL uses the same database name, username and password.
+4. Set TIMEZONE=Asia/Yangon (or your preferred IANA timezone).
+5. Run docker compose up --build -d.
+6. Open the bot in Telegram and send /start.
 
-## Current status
-This is the initial deployable MVP scaffold. Run tests and complete VPS-specific configuration before treating it as production-ready.
+## Testing
+Run unit tests locally with:
+    python -m pip install -r requirements.txt
+    python -m pip install -r requirements-dev.txt
+    python -m unittest discover -s tests -v
+
+A GitHub Actions workflow runs unit tests on pushes and pull requests.
+
+## Security and operational notes
+- The bot uses Telegram numeric user IDs, never usernames, for record ownership.
+- Transaction read/update/delete queries include the authenticated user ID.
+- Delete actions require confirmation and are re-authorized at deletion time.
+- Do not commit .env, bot tokens, database passwords, or backups.
+- The bot currently uses long polling and in-memory FSM storage; a bot restart clears unfinished form states.
+- Database schema creation uses SQLAlchemy create_all; a migration framework should be added before schema changes in production.
+- Configure and test encrypted off-site backups before production use.
+
+## Status
+Source implementation and automated unit-test definitions are in the repository. Deployment and live Telegram/PostgreSQL end-to-end testing must still be completed on the VPS before production use.
