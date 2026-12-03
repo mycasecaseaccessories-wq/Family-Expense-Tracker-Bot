@@ -38,6 +38,7 @@ Private-chat Telegram income and expense tracker. Each Telegram account has isol
 Run unit tests locally with:
     python -m pip install -r requirements.txt
     python -m pip install -r requirements-dev.txt
+    python -m compileall -q app tests
     python -m unittest discover -s tests -v
 
 A GitHub Actions workflow runs unit tests on pushes and pull requests.
