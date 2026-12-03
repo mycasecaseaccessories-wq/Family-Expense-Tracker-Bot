@@ -33,8 +33,19 @@ def parse_amount(raw: str) -> Decimal:
 async def add_transaction(session, user_id: int, kind: str, amount: Decimal, currency: str, category: str, note: str):
     if kind not in ("expense", "income") or currency not in ("MMK", "THB"):
         raise ValueError("Invalid transaction type or currency")
+    category_name = category.strip()[:64]
+    existing_category = await session.scalar(
+        select(Category).where(
+            Category.user_id == user_id,
+            Category.kind == kind,
+            Category.name == category_name,
+        )
+    )
+    if existing_category is None:
+        session.add(Category(user_id=user_id, name=category_name, kind=kind))
+
     item = Transaction(user_id=user_id, kind=kind, amount=amount, currency=currency,
-                       category=category[:64], note=note[:500])
+                       category=category_name, note=note[:500])
     session.add(item)
     await session.commit()
     await session.refresh(item)
