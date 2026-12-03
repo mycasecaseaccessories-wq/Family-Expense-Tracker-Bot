@@ -16,9 +16,10 @@ async def register_user(session, telegram_id: int, first_name: str):
         session.add(user)
         for kind, names in DEFAULT_CATEGORIES.items():
             session.add_all([Category(user_id=telegram_id, name=n, kind=kind) for n in names])
-    else:
+        await session.commit()
+    elif user.first_name != first_name[:128]:
         user.first_name = first_name[:128]
-    await session.commit()
+        await session.commit()
 
 def parse_amount(raw: str) -> Decimal:
     try:
