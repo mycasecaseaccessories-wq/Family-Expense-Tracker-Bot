@@ -1,5 +1,6 @@
 from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
+
 def main_menu():
     return ReplyKeyboardMarkup(
         keyboard=[
@@ -8,4 +9,5 @@ def main_menu():
             [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="📊 Excel ထုတ်ရန်")],
         ],
         resize_keyboard=True,
+        input_field_placeholder="လုပ်ဆောင်ချက် ရွေးပါ…",
     )
