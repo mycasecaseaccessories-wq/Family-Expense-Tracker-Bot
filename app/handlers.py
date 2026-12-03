@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta
 from aiogram import F, Router
+from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, BufferedInputFile
@@ -10,9 +11,17 @@ from app.states import AddTransaction, EditTransaction
 from app.services import (add_transaction, delete_transaction, excel_file, get_user_transactions,
                           parse_amount, register_user, summary, update_amount)
 
+class EnsureRegisteredMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event: Message, data: dict):
+        if event.chat.type == "private" and event.from_user:
+            await register_user(data["session"], event.from_user.id, event.from_user.first_name or "")
+        return await handler(event, data)
+
+
 router = Router()
-# Enforce private-chat-only behavior for every message handler.
+# Enforce private-chat-only behavior and register every private-chat user automatically.
 router.message.filter(F.chat.type == "private")
+router.message.middleware(EnsureRegisteredMiddleware())
 
 def uid(message: Message) -> int:
     return message.from_user.id
@@ -125,7 +134,7 @@ async def send_summary(message: Message, session, start: datetime, end: datetime
 @router.message(F.text == "📅 ဒီနေ့စာရင်း")
 async def today(message: Message, session, settings):
     now = datetime.now(settings.timezone)
-    start = datetime.combine(now.date(), time.min, settings.timezone).astimezone(datetime.now().astimezone().tzinfo)
+    start = datetime.combine(now.date(), time.min, tzinfo=settings.timezone)
     end = start + timedelta(days=1)
     await send_summary(message, session, start, end, "📅 ဒီနေ့စာရင်း")
 
