@@ -11,6 +11,8 @@ from app.services import (add_transaction, delete_transaction, excel_file, get_u
                           parse_amount, register_user, summary, update_amount)
 
 router = Router()
+# Enforce private-chat-only behavior for every message handler.
+router.message.filter(F.chat.type == "private")
 
 def uid(message: Message) -> int:
     return message.from_user.id
