@@ -15,6 +15,8 @@ async def register_user(session, telegram_id: int, first_name: str):
     if user is None:
         user = User(id=telegram_id, first_name=first_name[:128])
         session.add(user)
+        # Persist the parent user row before inserting categories that reference it.
+        await session.flush()
         for kind, names in DEFAULT_CATEGORIES.items():
             session.add_all([Category(user_id=telegram_id, name=name, kind=kind) for name in names])
         await session.commit()
