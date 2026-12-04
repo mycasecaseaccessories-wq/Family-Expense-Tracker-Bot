@@ -58,7 +58,7 @@ async def recurring(m:Message,session):
   rows=list(await session.scalars(select(RecurringSchedule).where(RecurringSchedule.user_id==uid(m),RecurringSchedule.active.is_(True))))
   await m.answer("🔁 Recurring\n"+("\n".join(f"#{x.id} {x.kind} {x.amount} {x.currency} {x.category} / {x.frequency}" for x in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /recurring add expense 5000 MMK monthly Food")
   return
- if len(p)==6 and p[1]=="add" and p[2] in ("expense","income") and p[4].upper() in ("MMK","THB") and p[5] in ("daily","weekly","monthly"):
+ if len(p)==7 and p[1]=="add" and p[2] in ("expense","income") and p[4].upper() in ("MMK","THB") and p[5] in ("daily","weekly","monthly"):
   try: amount=parse_amount(p[3])
   except ValueError as e: await m.answer(str(e)); return
   row=RecurringSchedule(user_id=uid(m),kind=p[2],amount=amount,currency=p[4].upper(),frequency=p[5],category=p[6][:64],note="",next_run_at=datetime.now(timezone.utc)+{"daily":timedelta(days=1),"weekly":timedelta(days=7),"monthly":timedelta(days=30)}[p[5]],active=True)
