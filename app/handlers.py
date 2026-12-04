@@ -6,7 +6,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 from app.db import Category
-from app.keyboards import main_menu
+from app.keyboards import flow_keyboard, main_menu
 from app.states import AddTransaction, EditTransaction
 from app.services import (
     add_transaction, delete_transaction, excel_file, get_transaction,
@@ -36,7 +36,7 @@ async def begin_add(message: Message, state: FSMContext, kind: str):
     await state.update_data(kind=kind)
     await state.set_state(AddTransaction.amount)
     label = "အသုံးစရိတ်" if kind == "expense" else "ဝင်ငွေ"
-    await message.answer(f"{label} ပမာဏထည့်ပါ။ ဥပမာ - 5000")
+    await message.answer(f"{label} ပမာဏထည့်ပါ။ ဥပမာ - 5000", reply_markup=flow_keyboard())
 
 
 @router.message(CommandStart())
@@ -62,6 +62,7 @@ async def help_command(message: Message):
 
 
 @router.message(Command("cancel"))
+@router.message(F.text == "❌ Cancel")
 async def cancel(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("လုပ်ဆောင်မှုကို ပယ်ဖျက်လိုက်ပါပြီ။", reply_markup=main_menu())
@@ -88,7 +89,7 @@ async def amount_step(message: Message, state: FSMContext):
         return
     await state.update_data(amount=str(amount))
     await state.set_state(AddTransaction.currency)
-    await message.answer("ငွေကြေးရွေးပါ။ MMK သို့မဟုတ် THB ဟု ရိုက်ပါ။")
+    await message.answer("ငွေကြေးရွေးပါ။ MMK သို့မဟုတ် THB ဟု ရိုက်ပါ။", reply_markup=flow_keyboard())
 
 
 @router.message(AddTransaction.currency)
@@ -99,7 +100,7 @@ async def currency_step(message: Message, state: FSMContext):
         return
     await state.update_data(currency=currency)
     await state.set_state(AddTransaction.category)
-    await message.answer("Category အမည်ရိုက်ပါ။ ဥပမာ - စားသောက်စရိတ်၊ လစာ")
+    await message.answer("Category အမည်ရိုက်ပါ။ ဥပမာ - စားသောက်စရိတ်၊ လစာ", reply_markup=flow_keyboard())
 
 
 @router.message(AddTransaction.category)
@@ -110,7 +111,7 @@ async def category_step(message: Message, state: FSMContext):
         return
     await state.update_data(category=category)
     await state.set_state(AddTransaction.note)
-    await message.answer("မှတ်ချက်ထည့်ပါ။ မလိုပါက - ဟု ရိုက်ပါ။")
+    await message.answer("မှတ်ချက်ထည့်ပါ။ မလိုပါက - ဟု ရိုက်ပါ။", reply_markup=flow_keyboard())
 
 
 @router.message(AddTransaction.note)
@@ -217,7 +218,7 @@ async def edit_start(message: Message, session, state: FSMContext):
     await state.clear()
     await state.update_data(transaction_id=item.id)
     await state.set_state(EditTransaction.amount)
-    await message.answer(f"#{item.id} ပမာဏအသစ်ထည့်ပါ။")
+    await message.answer(f"#{item.id} ပမာဏအသစ်ထည့်ပါ။", reply_markup=flow_keyboard())
 
 
 @router.message(EditTransaction.amount)
@@ -229,7 +230,7 @@ async def edit_amount_step(message: Message, state: FSMContext):
         return
     await state.update_data(amount=str(amount))
     await state.set_state(EditTransaction.currency)
-    await message.answer("ငွေကြေးအသစ်ထည့်ပါ။ MMK သို့မဟုတ် THB")
+    await message.answer("ငွေကြေးအသစ်ထည့်ပါ။ MMK သို့မဟုတ် THB", reply_markup=flow_keyboard())
 
 
 @router.message(EditTransaction.currency)
@@ -240,7 +241,7 @@ async def edit_currency_step(message: Message, state: FSMContext):
         return
     await state.update_data(currency=currency)
     await state.set_state(EditTransaction.category)
-    await message.answer("Category အသစ်ထည့်ပါ။")
+    await message.answer("Category အသစ်ထည့်ပါ။", reply_markup=flow_keyboard())
 
 
 @router.message(EditTransaction.category)
@@ -251,7 +252,7 @@ async def edit_category_step(message: Message, state: FSMContext):
         return
     await state.update_data(category=category)
     await state.set_state(EditTransaction.note)
-    await message.answer("မှတ်ချက်အသစ်ထည့်ပါ။ မလိုပါက - ဟု ရိုက်ပါ။")
+    await message.answer("မှတ်ချက်အသစ်ထည့်ပါ။ မလိုပါက - ဟု ရိုက်ပါ။", reply_markup=flow_keyboard())
 
 
 @router.message(EditTransaction.note)
