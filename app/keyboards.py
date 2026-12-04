@@ -18,3 +18,34 @@ def flow_keyboard():
         resize_keyboard=True,
         input_field_placeholder="အချက်အလက်ထည့်ပါ သို့မဟုတ် Cancel နှိပ်ပါ…",
     )
+
+def currency_keyboard():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="MMK"), KeyboardButton(text="THB")],
+            [KeyboardButton(text="❌ Cancel")],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder="ငွေကြေးရွေးပါ…",
+    )
+
+
+def category_keyboard(categories):
+    rows = []
+    names = list(dict.fromkeys(categories))
+    for index in range(0, len(names), 2):
+        rows.append([KeyboardButton(text=name) for name in names[index:index + 2]])
+    rows.append([KeyboardButton(text="❌ Cancel")])
+    return ReplyKeyboardMarkup(
+        keyboard=rows,
+        resize_keyboard=True,
+        input_field_placeholder="Category ရွေးပါ သို့မဟုတ် အသစ်ရိုက်ပါ…",
+    )
+
+
+def confirm_transaction_keyboard():
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ သိမ်းမယ်", callback_data="tx:confirm"),
+        InlineKeyboardButton(text="❌ မသိမ်းတော့ပါ", callback_data="tx:cancel"),
+    ]])
