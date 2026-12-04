@@ -31,6 +31,12 @@ services:
   bot:
     build: .
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file: .env
     depends_on:
       db:
