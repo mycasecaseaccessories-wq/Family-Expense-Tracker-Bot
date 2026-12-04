@@ -26,7 +26,7 @@ Private-chat Telegram income and expense tracker. Each Telegram account has isol
 - User-owned custom category creation and deletion (historical transactions remain unchanged)
 
 ## Commands
-- /start, /help
+- /start, /help, /plans, /pilot, /pilot_cancel
 - /add or menu button: add expense
 - /income or menu button: add income
 - /today, /month
@@ -58,6 +58,12 @@ Run unit tests locally with:
     python -m unittest discover -s tests -v
 
 A GitHub Actions workflow runs unit tests on pushes and pull requests.
+
+## Monetization pilot
+- `/plans` explains proposed Free, Plus and Lifetime plans.
+- `/pilot` is an opt-in, non-payment pilot interest list; `/pilot_cancel` withdraws.
+- Paid checkout is deliberately disabled until Stars pricing, terms, refund/support handling, and owner reward-withdrawal eligibility are confirmed.
+- Digital services sold inside Telegram must use Telegram Stars (XTR): https://core.telegram.org/bots/payments-stars
 
 ## Security and operational notes
 - The bot uses Telegram numeric user IDs, never usernames, for record ownership.
