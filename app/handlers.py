@@ -323,14 +323,13 @@ async def savings_goal_command(message: Message, session):
             reply_markup=main_menu(),
         )
         return
-    if len(parts) == 3 and parts[1].lower() == "contribute":
-        id_and_amount = parts[2].split()
-        if len(id_and_amount) != 2 or not id_and_amount[0].isdigit():
+    if len(parts) == 4 and parts[1].lower() == "contribute":
+        if not parts[2].isdigit():
             await message.answer("အသုံးပြုပုံ: /goal contribute ID AMOUNT")
             return
         try:
-            amount = parse_amount(id_and_amount[1])
-            goal = await contribute_savings_goal(session, uid(message), int(id_and_amount[0]), amount)
+            amount = parse_amount(parts[3])
+            goal = await contribute_savings_goal(session, uid(message), int(parts[2]), amount)
         except ValueError as exc:
             await message.answer(str(exc))
             return
