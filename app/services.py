@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from sqlalchemy import select, func, or_
-from app.db import User, Category, Transaction, Budget
+from app.db import User, Category, Transaction, Budget, SavingsGoal
 
 DEFAULT_CATEGORIES = {
     "expense": ["စားသောက်စရိတ်", "သွားလာစရိတ်", "Shopping", "အိမ်အသုံးစရိတ်", "ကျန်းမာရေး", "အခြား"],
@@ -237,3 +237,41 @@ async def search_transactions(session, user_id: int, query: str, limit: int = 20
         ).order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(limit)
     )
     return list(rows)
+
+
+async def create_savings_goal(session, user_id: int, title: str, currency: str, target_amount: Decimal):
+    clean_title = title.strip()[:100]
+    if not clean_title or currency not in ("MMK", "THB") or target_amount <= 0:
+        raise ValueError("Invalid savings goal")
+    goal = SavingsGoal(
+        user_id=user_id, title=clean_title, currency=currency,
+        target_amount=target_amount, saved_amount=Decimal("0"),
+    )
+    session.add(goal)
+    await session.commit()
+    await session.refresh(goal)
+    return goal
+
+
+async def get_user_savings_goals(session, user_id: int):
+    rows = await session.scalars(
+        select(SavingsGoal).where(SavingsGoal.user_id == user_id)
+        .order_by(SavingsGoal.created_at.desc(), SavingsGoal.id.desc())
+    )
+    return list(rows)
+
+
+async def contribute_savings_goal(session, user_id: int, goal_id: int, amount: Decimal):
+    if amount <= 0:
+        raise ValueError("Contribution must be greater than zero")
+    goal = await session.scalar(
+        select(SavingsGoal).where(
+            SavingsGoal.id == goal_id,
+            SavingsGoal.user_id == user_id,
+        )
+    )
+    if goal is None:
+        return None
+    goal.saved_amount += amount
+    await session.commit()
+    return goal
