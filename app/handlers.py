@@ -283,6 +283,7 @@ async def budget_command(message: Message, session, settings):
 
 
 @router.message(Command("search"))
+@router.message(F.text == "🔎 Search")
 async def search_command(message: Message, session):
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2 or not parts[1].strip():
