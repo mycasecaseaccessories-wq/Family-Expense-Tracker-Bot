@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.db import Transaction
 from app.extended_db import RecurringSchedule, UserPreference
@@ -59,7 +59,7 @@ async def run_background_jobs(bot, sessions, timezone_info):
                         .where(
                             UserPreference.monthly_report_enabled.is_(True),
                             UserPreference.report_day == 1,
-                            UserPreference.last_report_month != report_month,
+                            or_(UserPreference.last_report_month.is_(None), UserPreference.last_report_month != report_month),
                         )
                         .with_for_update()
                     ))
