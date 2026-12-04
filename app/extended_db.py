@@ -58,6 +58,7 @@ class UserPreference(Base):
  user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),primary_key=True)
  monthly_report_enabled:Mapped[bool]=mapped_column(Boolean,default=False)
  report_day:Mapped[int]=mapped_column(Integer,default=1)
+ last_report_month:Mapped[str|None]=mapped_column(String(7),nullable=True)
  updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now(),onupdate=func.now())
 class Entitlement(Base):
  __tablename__="entitlements"
