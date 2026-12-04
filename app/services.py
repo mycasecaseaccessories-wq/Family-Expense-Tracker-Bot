@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from sqlalchemy import select, func
-from app.db import User, Category, Transaction
+from app.db import User, Category, Transaction, Budget
 
 DEFAULT_CATEGORIES = {
     "expense": ["စားသောက်စရိတ်", "သွားလာစရိတ်", "Shopping", "အိမ်အသုံးစရိတ်", "ကျန်းမာရေး", "အခြား"],
@@ -155,3 +155,58 @@ async def lifetime_summary(session, user_id: int):
         .order_by(Transaction.kind, Transaction.currency)
     )
     return list(rows)
+
+
+async def set_budget(session, user_id: int, currency: str, period: str, limit_amount: Decimal):
+    if currency not in ("MMK", "THB") or period not in ("daily", "monthly"):
+        raise ValueError("Invalid budget currency or period")
+    if limit_amount <= 0:
+        raise ValueError("Budget must be greater than zero")
+    budget = await session.scalar(
+        select(Budget).where(
+            Budget.user_id == user_id,
+            Budget.currency == currency,
+            Budget.period == period,
+        )
+    )
+    if budget is None:
+        budget = Budget(
+            user_id=user_id, currency=currency, period=period,
+            limit_amount=limit_amount,
+        )
+        session.add(budget)
+    else:
+        budget.limit_amount = limit_amount
+    await session.commit()
+    return budget
+
+
+async def get_user_budgets(session, user_id: int):
+    rows = await session.scalars(
+        select(Budget).where(Budget.user_id == user_id)
+        .order_by(Budget.period, Budget.currency)
+    )
+    return list(rows)
+
+
+async def budget_progress(session, user_id: int, currency: str, period: str,
+                          start: datetime, end: datetime):
+    budget = await session.scalar(
+        select(Budget).where(
+            Budget.user_id == user_id,
+            Budget.currency == currency,
+            Budget.period == period,
+        )
+    )
+    if budget is None:
+        return None
+    spent = await session.scalar(
+        select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+            Transaction.user_id == user_id,
+            Transaction.kind == "expense",
+            Transaction.currency == currency,
+            Transaction.created_at >= start,
+            Transaction.created_at < end,
+        )
+    )
+    return budget.limit_amount, Decimal(spent or 0)
