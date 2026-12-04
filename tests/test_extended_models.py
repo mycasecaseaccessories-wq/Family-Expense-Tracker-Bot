@@ -10,4 +10,7 @@ class ExtendedModelTests(unittest.TestCase):
    self.assertIn("user_id",model.__table__.columns)
  def test_plan_price_has_currency_and_term(self):
   self.assertIn("currency",PlanPrice.__table__.columns); self.assertIn("term",PlanPrice.__table__.columns)
+ def test_monthly_report_dedupe_column_exists(self):
+  from app.extended_db import UserPreference
+  self.assertIn("last_report_month", UserPreference.__table__.columns)
 if __name__=="__main__": unittest.main()
