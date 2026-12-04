@@ -67,6 +67,9 @@ async def help_command(message: Message):
         "/goal contribute 1 50000 - ငွေဖြည့်ရန်\n"
         "/category_add expense အမည် - Category အသစ်\n"
         "/category_delete expense အမည် - Category ဖယ်ရှားရန်\n"
+        "/plans - Free / Paid Plan များကြည့်ရန်\\n"
+        "/pilot - Pilot စိတ်ဝင်စားကြောင်း စာရင်းပေးရန်\\n"
+        "/pilot_cancel - Pilot စာရင်းမှ ထွက်ရန်\\n"
         "/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
         reply_markup=main_menu(),
     )
