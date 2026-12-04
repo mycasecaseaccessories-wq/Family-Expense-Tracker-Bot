@@ -62,9 +62,9 @@ async def help_command(message: Message):
         "/budget - Budget ကြည့်ရန်\n"
         "/budget MMK monthly 500000 - Budget သတ်မှတ်ရန်\n"
         "/search keyword - မှတ်တမ်းရှာရန်\n"
-        "/goal - Savings Goals ကြည့်ရန်\\n"
-        "/goal add MMK 1000000 Emergency Fund - ရည်မှန်းချက်အသစ်\\n"
-        "/goal contribute 1 50000 - ငွေဖြည့်ရန်\\n"
+        "/goal - Savings Goals ကြည့်ရန်\n"
+        "/goal add MMK 1000000 Emergency Fund - ရည်မှန်းချက်အသစ်\n"
+        "/goal contribute 1 50000 - ငွေဖြည့်ရန်\n"
         "/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
         reply_markup=main_menu(),
     )
