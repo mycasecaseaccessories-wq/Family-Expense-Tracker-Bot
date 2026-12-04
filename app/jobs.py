@@ -27,7 +27,9 @@ async def run_background_jobs(bot, sessions, timezone_info):
                         RecurringSchedule.active.is_(True),
                         RecurringSchedule.next_run_at <= now,
                     )
+                    .order_by(RecurringSchedule.next_run_at, RecurringSchedule.id)
                     .limit(100)
+                    .with_for_update(skip_locked=True)
                 ))
                 for row in due:
                     session.add(Transaction(
