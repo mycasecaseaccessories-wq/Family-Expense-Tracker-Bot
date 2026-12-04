@@ -1,0 +1,25 @@
+# Never include runtime secrets in the Docker build context
+.env
+.env.*
+!.env.example
+
+# Local state and backups
+backups/
+*.sql
+*.sql.gz
+
+# Git and local Python environments
+.git/
+.github/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editor / OS files
+.DS_Store
+.idea/
+.vscode/

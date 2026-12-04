@@ -3,32 +3,28 @@ from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.types import TelegramObject
 from app.config import load_settings
-from app.db import Base, make_db
+from app.db import make_db
 from app.handlers import router
-
+from app.extended_handlers import router as extended_router
+from app.jobs import run_background_jobs
 async def main():
-    settings = load_settings()
-    engine, sessions = make_db(settings.database_url)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    class SessionMiddleware:
-        async def __call__(self, handler, event: TelegramObject, data: dict):
-            async with sessions() as session:
-                data["session"] = session
-                data["settings"] = settings
-                return await handler(event, data)
-
-    bot = Bot(settings.bot_token)
-    dp = Dispatcher(storage=RedisStorage.from_url(settings.redis_url))
-    dp.update.middleware(SessionMiddleware())
-    dp.include_router(router)
-    try:
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
-    finally:
-        await dp.storage.close()
-        await bot.session.close()
-        await engine.dispose()
-
-if __name__ == "__main__":
-    asyncio.run(main())
+ settings=load_settings()
+ engine,sessions=make_db(settings.database_url)
+ class SessionMiddleware:
+  async def __call__(self,handler,event:TelegramObject,data:dict):
+   async with sessions() as session:
+    data["session"]=session; data["settings"]=settings
+    return await handler(event,data)
+ bot=Bot(settings.bot_token)
+ dp=Dispatcher(storage=RedisStorage.from_url(settings.redis_url))
+ dp.update.middleware(SessionMiddleware())
+ dp.include_router(router)
+ dp.include_router(extended_router)
+ worker=asyncio.create_task(run_background_jobs(bot,sessions,settings.timezone))
+ try: await dp.start_polling(bot,allowed_updates=dp.resolve_used_update_types())
+ finally:
+  worker.cancel()
+  try: await worker
+  except asyncio.CancelledError: pass
+  await dp.storage.close(); await bot.session.close(); await engine.dispose()
+if __name__=="__main__": asyncio.run(main())
