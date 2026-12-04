@@ -210,3 +210,16 @@ async def budget_progress(session, user_id: int, currency: str, period: str,
         )
     )
     return budget.limit_amount, Decimal(spent or 0)
+
+async def category_summary(session, user_id: int, start: datetime, end: datetime):
+    rows = await session.execute(
+        select(Transaction.kind, Transaction.currency, Transaction.category, func.sum(Transaction.amount))
+        .where(
+            Transaction.user_id == user_id,
+            Transaction.created_at >= start,
+            Transaction.created_at < end,
+        )
+        .group_by(Transaction.kind, Transaction.currency, Transaction.category)
+        .order_by(Transaction.kind, Transaction.currency, func.sum(Transaction.amount).desc())
+    )
+    return list(rows)
