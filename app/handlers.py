@@ -10,7 +10,7 @@ from app.keyboards import (category_keyboard, confirm_transaction_keyboard, curr
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
     add_transaction, budget_progress, category_summary, delete_transaction, excel_file, get_transaction,
-    get_user_budgets, get_user_transactions, lifetime_summary, parse_amount, register_user, set_budget, summary, update_transaction,
+    get_user_budgets, get_user_transactions, lifetime_summary, parse_amount, register_user, search_transactions, set_budget, summary, update_transaction,
 )
 
 router = Router()
@@ -280,6 +280,26 @@ async def budget_command(message: Message, session, settings):
         f"✅ {label} Budget သတ်မှတ်ပြီးပါပြီ: {item.limit_amount:,.2f} {item.currency}",
         reply_markup=main_menu(),
     )
+
+
+@router.message(Command("search"))
+async def search_command(message: Message, session):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].strip():
+        await message.answer("ရှာဖွေရန်: /search စားသောက်စရိတ်")
+        return
+    items = await search_transactions(session, uid(message), parts[1].strip(), 20)
+    if not items:
+        await message.answer("ကိုက်ညီတဲ့ မှတ်တမ်း မတွေ့ပါ။")
+        return
+    lines = [f"🔎 ရှာဖွေမှုရလဒ် ({len(items)})"]
+    for item in items:
+        label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
+        lines.append(
+            f"#{item.id} | {label} | {item.amount:,.2f} {item.currency} | "
+            f"{item.category} | {item.note or '-'}"
+        )
+    await message.answer("\\n".join(lines), reply_markup=main_menu())
 
 
 @router.message(Command("history"))
