@@ -299,7 +299,7 @@ async def search_command(message: Message, session):
             f"#{item.id} | {label} | {item.amount:,.2f} {item.currency} | "
             f"{item.category} | {item.note or '-'}"
         )
-    await message.answer("\\n".join(lines), reply_markup=main_menu())
+    await message.answer("\n".join(lines), reply_markup=main_menu())
 
 
 @router.message(Command("history"))
