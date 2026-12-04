@@ -1,6 +1,6 @@
 # Monetization Plan
 
-Status: proposal and implementation specification. No live payment processing or paid access is enabled yet.
+Status: Myanmar + international market selected; Subscription + Lifetime selected; opt-in pilot preparation started. Live payment processing and paid access remain disabled.
 
 ## Product position
 
@@ -33,7 +33,7 @@ Keep essential expense tracking useful for free users. Charge for convenience an
 ### Family plan (future)
 Only launch after shared family workspaces, member invitations, roles, consent, and per-member access controls are built and security-tested. The current application stores each Telegram user's records separately.
 
-Prices are intentionally not set in this document. Validate willingness to pay and Telegram Stars purchase/payout availability before publishing prices.
+Prices are intentionally not set yet. The bot now exposes /plans, /pilot and /pilot_cancel. /pilot only records voluntary interest; it does not charge users or grant paid access. Validate willingness to pay and Telegram Stars purchase/payout availability before publishing prices.
 
 ## Telegram payment compliance
 
@@ -66,6 +66,9 @@ Do not promise MMK or THB cash-out rates from Stars. Keep pricing, purchase cost
 
 ## Before charging the first customer
 
+- [x] Select Myanmar + international as target markets
+- [x] Select subscription + lifetime as revenue models
+- [x] Add opt-in pilot interest commands (not a paid pilot)
 - [ ] Confirm target market and test that target customers can buy Stars
 - [ ] Confirm bot owner can access Fragment and withdraw rewards in their jurisdiction
 - [ ] Finish database migrations before introducing subscription tables
@@ -83,4 +86,4 @@ Do not promise MMK or THB cash-out rates from Stars. Keep pricing, purchase cost
 2. Finish product features: recurring transactions, wallets/transfers, date-filtered reports, debt/loans, receipts, scheduled reports.
 3. Build billing foundation and entitlement checks behind a disabled feature flag.
 4. Test Stars payments, refunds, cancellation, expiry, and support workflows.
-5. Run a small invite-only pilot; publish paid plans only after payout eligibility and customer demand are confirmed.
+5. Run an invite-only free/interest pilot first; publish paid plans only after prices, payout eligibility and customer demand are confirmed.
