@@ -51,3 +51,5 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+      - name: Build production Docker image
+        run: docker build --tag family-expense-tracker:ci .
