@@ -9,8 +9,8 @@ from app.db import Category
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
-    add_transaction, budget_progress, category_summary, delete_transaction, excel_file, get_transaction,
-    get_user_budgets, get_user_transactions, lifetime_summary, parse_amount, register_user, search_transactions, set_budget, summary, update_transaction,
+    add_transaction, budget_progress, category_summary, contribute_savings_goal, create_savings_goal, delete_transaction, excel_file, get_transaction,
+    get_user_budgets, get_user_savings_goals, get_user_transactions, lifetime_summary, parse_amount, register_user, search_transactions, set_budget, summary, update_transaction,
 )
 
 router = Router()
@@ -280,6 +280,73 @@ async def budget_command(message: Message, session, settings):
     await message.answer(
         f"✅ {label} Budget သတ်မှတ်ပြီးပါပြီ: {item.limit_amount:,.2f} {item.currency}",
         reply_markup=main_menu(),
+    )
+
+
+@router.message(Command("goal"))
+@router.message(F.text == "🐷 Savings")
+async def savings_goal_command(message: Message, session):
+    raw = (message.text or "").strip()
+    parts = raw.split(maxsplit=3)
+    if len(parts) == 1 or (len(parts) == 2 and parts[1].lower() == "list"):
+        goals = await get_user_savings_goals(session, uid(message))
+        if not goals:
+            await message.answer(
+                "စုငွေရည်မှန်းချက် မရှိသေးပါ။\\n"
+                "အသစ်ထည့်ရန်: /goal add MMK 1000000 Emergency Fund\\n"
+                "ငွေဖြည့်ရန်: /goal contribute 1 50000"
+            )
+            return
+        lines = ["🐷 သင့် Savings Goals"]
+        for goal in goals:
+            percent = goal.saved_amount / goal.target_amount * 100
+            lines.append(
+                f"#{goal.id} {goal.title}\\n"
+                f"{goal.saved_amount:,.2f} / {goal.target_amount:,.2f} {goal.currency} "
+                f"({percent:.1f}%)"
+            )
+        lines.append("\\nငွေဖြည့်ရန်: /goal contribute ID AMOUNT")
+        await message.answer("\\n".join(lines), reply_markup=main_menu())
+        return
+    if len(parts) == 4 and parts[1].lower() == "add":
+        currency = parts[2].upper()
+        try:
+            amount = parse_amount(parts[3].split(maxsplit=1)[0])
+            title = parts[3].split(maxsplit=1)[1]
+            goal = await create_savings_goal(session, uid(message), title, currency, amount)
+        except (ValueError, IndexError) as exc:
+            await message.answer("အသုံးပြုပုံ: /goal add MMK 1000000 Emergency Fund\\nCurrency: MMK သို့မဟုတ် THB")
+            return
+        await message.answer(
+            f"✅ Savings Goal ဖန်တီးပြီးပါပြီ။\\n#{goal.id} {goal.title} — "
+            f"{goal.target_amount:,.2f} {goal.currency}",
+            reply_markup=main_menu(),
+        )
+        return
+    if len(parts) == 3 and parts[1].lower() == "contribute":
+        id_and_amount = parts[2].split()
+        if len(id_and_amount) != 2 or not id_and_amount[0].isdigit():
+            await message.answer("အသုံးပြုပုံ: /goal contribute ID AMOUNT")
+            return
+        try:
+            amount = parse_amount(id_and_amount[1])
+            goal = await contribute_savings_goal(session, uid(message), int(id_and_amount[0]), amount)
+        except ValueError as exc:
+            await message.answer(str(exc))
+            return
+        if goal is None:
+            await message.answer("သင့် Savings Goal ထဲမှာ ဒီ ID ကို မတွေ့ပါ။")
+            return
+        percent = goal.saved_amount / goal.target_amount * 100
+        await message.answer(
+            f"✅ ငွေဖြည့်ပြီးပါပြီ။\\n{goal.title}: "
+            f"{goal.saved_amount:,.2f} / {goal.target_amount:,.2f} {goal.currency} "
+            f"({percent:.1f}%)",
+            reply_markup=main_menu(),
+        )
+        return
+    await message.answer(
+        "အသုံးပြုပုံ:\\n/goal\\n/goal add MMK 1000000 Emergency Fund\\n/goal contribute 1 50000"
     )
 
 
