@@ -20,15 +20,17 @@ Private-chat Telegram income and expense tracker. Each Telegram account has isol
 - Lifetime dashboard showing income, expense and balance separately for MMK and THB
 - Per-user daily and monthly budgets in MMK or THB
 - Budget warnings at 80% and 100% spending thresholds
+- Current-month income and expense breakdown by category
 
 ## Commands
 - /start, /help
 - /add or menu button: add expense
 - /income or menu button: add income
 - /today, /month
-- /history, /categories, /dashboard, /budget
+- /history, /categories, /dashboard, /budget, /analytics
 - /edit ID, /delete ID
 - /budget to view budgets; /budget MMK monthly 500000 to set a limit
+- /analytics to view current-month category breakdown
 - /export
 - /cancel
 
