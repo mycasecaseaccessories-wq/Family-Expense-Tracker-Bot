@@ -21,7 +21,7 @@ def uid(m): return m.from_user.id
 @router.message(Command("wallets"))
 async def wallets(m:Message,session):
  rows=list(await session.scalars(select(Wallet).where(Wallet.user_id==uid(m)).order_by(Wallet.id)))
- await m.answer("👛 Wallet များ\n"+("\n".join(f"#{w.id} {w.name} — {w.opening_balance:,.2f} {w.currency}" for w in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /wallet_create Cash MMK 0")
+ await m.answer("👛 Wallet များ (Opening Balance သာ)\n"+("\n".join(f"#{w.id} {w.name} — စတင်လက်ကျန် {w.opening_balance:,.2f} {w.currency}" for w in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /wallet_create Cash MMK 0\nမှတ်ချက်: Transfer များကို သီးခြားမှတ်တမ်းတင်ထားပြီး လက်ကျန်ငွေကို အလိုအလျောက် reconcile မလုပ်သေးပါ။")
 
 @router.message(Command("wallet_create"))
 async def wallet_create(m:Message,session):
@@ -68,7 +68,7 @@ async def recurring(m:Message,session):
 
 @router.message(Command("recurring_run"))
 async def recurring_run(m:Message,session):
- rows=list(await session.scalars(select(RecurringSchedule).where(RecurringSchedule.user_id==uid(m),RecurringSchedule.active.is_(True),RecurringSchedule.next_run_at<=datetime.now(timezone.utc))))
+ rows=list(await session.scalars(select(RecurringSchedule).where(RecurringSchedule.user_id==uid(m),RecurringSchedule.active.is_(True),RecurringSchedule.next_run_at<=datetime.now(timezone.utc)).with_for_update(skip_locked=True)))
  count=0
  for row in rows:
   await add_transaction(session,row.user_id,row.kind,row.amount,row.currency,row.category,row.note)
