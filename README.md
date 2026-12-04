@@ -67,6 +67,7 @@ A GitHub Actions workflow runs unit tests on pushes and pull requests.
 - The bot uses long polling and Redis-backed FSM storage; unfinished forms survive bot container restarts while Redis volume remains intact.
 - Database schema creation uses SQLAlchemy create_all; a migration framework should be added before schema changes in production.
 - Run `bash scripts/backup_database.sh` to create a verified local compressed PostgreSQL backup; the script retains the latest 14 days.
+- Run `bash scripts/install_backup_cron.sh` to schedule a daily 02:00 Asia/Yangon local backup.
 - Local backups are not off-site backups. Configure encrypted off-site backup storage and test restore before production use.
 
 ## Status
