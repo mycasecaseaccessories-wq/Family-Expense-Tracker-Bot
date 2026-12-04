@@ -56,3 +56,13 @@ class SavingsGoal(Base):
 def make_db(url: str):
     engine = create_async_engine(url, pool_pre_ping=True)
     return engine, async_sessionmaker(engine, expire_on_commit=False)
+
+
+class PilotInterest(Base):
+    __tablename__ = "pilot_interests"
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    market: Mapped[str] = mapped_column(String(16), default="both")
+    status: Mapped[str] = mapped_column(String(16), default="interested")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
