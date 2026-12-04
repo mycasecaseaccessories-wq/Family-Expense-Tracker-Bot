@@ -135,10 +135,10 @@ async def note_step(message: Message, state: FSMContext, session):
     await state.set_state(ConfirmTransaction.confirm)
     kind_label = "အသုံးစရိတ်" if data.get("kind") == "expense" else "ဝင်ငွေ"
     await message.answer(
-        "🧾 စာရင်းသိမ်းဆည်းမီ စစ်ဆေးပါ\\n"
-        f"အမျိုးအစား: {kind_label}\\n"
-        f"ပမာဏ: {data.get('amount')} {data.get('currency')}\\n"
-        f"Category: {data.get('category')}\\n"
+        "🧾 စာရင်းသိမ်းဆည်းမီ စစ်ဆေးပါ\n"
+        f"အမျိုးအစား: {kind_label}\n"
+        f"ပမာဏ: {data.get('amount')} {data.get('currency')}\n"
+        f"Category: {data.get('category')}\n"
         f"မှတ်ချက်: {note or 'မရှိ'}",
         reply_markup=confirm_transaction_keyboard(),
     )
@@ -355,9 +355,9 @@ async def transaction_confirmation(callback: CallbackQuery, session, state: FSMC
     await state.clear()
     label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
     await callback.message.edit_text(
-        f"✅ စာရင်းသွင်းပြီးပါပြီ\\nအမျိုးအစား: {label}\\n"
-        f"ပမာဏ: {item.amount:,.2f} {item.currency}\\n"
-        f"Category: {item.category}\\nID: {item.id}"
+        f"✅ စာရင်းသွင်းပြီးပါပြီ\nအမျိုးအစား: {label}\n"
+        f"ပမာဏ: {item.amount:,.2f} {item.currency}\n"
+        f"Category: {item.category}\nID: {item.id}"
     )
     await callback.answer("သိမ်းဆည်းပြီးပါပြီ")
     await callback.message.answer("နောက်ထပ် လုပ်ဆောင်ချက် ရွေးပါ။", reply_markup=main_menu())
