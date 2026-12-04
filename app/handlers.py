@@ -220,6 +220,7 @@ async def dashboard(message: Message, session):
 
 
 @router.message(Command("budget"))
+@router.message(F.text == "🎯 Budget")
 async def budget_command(message: Message, session, settings):
     parts = (message.text or "").split()
     if len(parts) == 1:
