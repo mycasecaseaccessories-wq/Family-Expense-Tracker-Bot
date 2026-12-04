@@ -390,7 +390,7 @@ async def export(message: Message, session, settings):
 
 
 @router.callback_query(F.data.in_({"tx:confirm", "tx:cancel"}))
-async def transaction_confirmation(callback: CallbackQuery, session, state: FSMContext):
+async def transaction_confirmation(callback: CallbackQuery, session, state: FSMContext, settings):
     if not callback.message or callback.message.chat.type != "private":
         await callback.answer()
         return
@@ -422,4 +422,27 @@ async def transaction_confirmation(callback: CallbackQuery, session, state: FSMC
         f"Category: {item.category}\nID: {item.id}"
     )
     await callback.answer("သိမ်းဆည်းပြီးပါပြီ")
+    if item.kind == "expense":
+        now = datetime.now(settings.timezone)
+        alerts = []
+        for period in ("daily", "monthly"):
+            if period == "daily":
+                start = datetime.combine(now.date(), time.min, tzinfo=settings.timezone)
+                end = start + timedelta(days=1)
+            else:
+                start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+            progress = await budget_progress(
+                session, callback.from_user.id, item.currency, period, start, end
+            )
+            if progress:
+                limit_amount, spent = progress
+                percent = spent / limit_amount * 100
+                label = "နေ့စဉ်" if period == "daily" else "လစဉ်"
+                if percent >= 100:
+                    alerts.append(f"🚨 {label} Budget ကျော်လွန်နေပါပြီ ({percent:.0f}%)")
+                elif percent >= 80:
+                    alerts.append(f"⚠️ {label} Budget {percent:.0f}% အသုံးပြုပြီးပါပြီ")
+        if alerts:
+            await callback.message.answer("\\n".join(alerts))
     await callback.message.answer("နောက်ထပ် လုပ်ဆောင်ချက် ရွေးပါ။", reply_markup=main_menu())
