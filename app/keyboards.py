@@ -7,7 +7,7 @@ def main_menu():
             [KeyboardButton(text="➕ အသုံးစရိတ်"), KeyboardButton(text="💰 ဝင်ငွေ")],
             [KeyboardButton(text="📅 ဒီနေ့စာရင်း"), KeyboardButton(text="🗓 လစဉ်စာရင်း")],
             [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="📊 Excel ထုတ်ရန်")],
-            [KeyboardButton(text="📈 Dashboard")],
+            [KeyboardButton(text="📈 Dashboard"), KeyboardButton(text="🎯 Budget")],
         ],
         resize_keyboard=True,
         input_field_placeholder="လုပ်ဆောင်ချက် ရွေးပါ…",
