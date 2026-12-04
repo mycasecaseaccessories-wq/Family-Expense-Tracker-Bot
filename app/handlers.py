@@ -6,8 +6,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 from app.db import Category
-from app.keyboards import flow_keyboard, main_menu
-from app.states import AddTransaction, EditTransaction
+from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
+from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
     add_transaction, delete_transaction, excel_file, get_transaction,
     get_user_transactions, parse_amount, register_user, summary, update_transaction,
@@ -89,7 +89,7 @@ async def amount_step(message: Message, state: FSMContext):
         return
     await state.update_data(amount=str(amount))
     await state.set_state(AddTransaction.currency)
-    await message.answer("ငွေကြေးရွေးပါ။ MMK သို့မဟုတ် THB ဟု ရိုက်ပါ။", reply_markup=flow_keyboard())
+    await message.answer("ငွေကြေးရွေးပါ။", reply_markup=currency_keyboard())
 
 
 @router.message(AddTransaction.currency)
@@ -100,11 +100,19 @@ async def currency_step(message: Message, state: FSMContext):
         return
     await state.update_data(currency=currency)
     await state.set_state(AddTransaction.category)
-    await message.answer("Category အမည်ရိုက်ပါ။ ဥပမာ - စားသောက်စရိတ်၊ လစာ", reply_markup=flow_keyboard())
+    kind = (await state.get_data()).get("kind", "expense")
+    rows = await session.scalars(
+        select(Category.name).where(Category.user_id == uid(message), Category.kind == kind)
+        .order_by(Category.id)
+    )
+    await message.answer(
+        "Category ကို Button နဲ့ရွေးပါ။ မရှိသေးရင် ကိုယ်ပိုင်အမည်ကို ရိုက်ထည့်နိုင်ပါတယ်။",
+        reply_markup=category_keyboard(list(rows)),
+    )
 
 
 @router.message(AddTransaction.category)
-async def category_step(message: Message, state: FSMContext):
+async def category_step(message: Message, state: FSMContext, session):
     category = (message.text or "").strip()
     if not category or len(category) > 64:
         await message.answer("Category အမည်ကို 1 မှ 64 လုံးအတွင်း ထည့်ပါ။")
@@ -123,21 +131,16 @@ async def note_step(message: Message, state: FSMContext, session):
     if len(note) > 500:
         await message.answer("မှတ်ချက်သည် စာလုံး 500 ထက် မကျော်ရပါ။")
         return
-    try:
-        item = await add_transaction(
-            session, uid(message), data["kind"], parse_amount(data["amount"]),
-            data["currency"], data["category"], note,
-        )
-    except (ValueError, KeyError):
-        await state.clear()
-        await message.answer("စာရင်းသွင်းရာတွင် ပြဿနာရှိနေပါတယ်။ ပြန်စမ်းကြည့်ပါ။")
-        return
-    await state.clear()
-    label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
+    await state.update_data(note=note)
+    await state.set_state(ConfirmTransaction.confirm)
+    kind_label = "အသုံးစရိတ်" if data.get("kind") == "expense" else "ဝင်ငွေ"
     await message.answer(
-        f"✅ စာရင်းသွင်းပြီးပါပြီ\nအမျိုးအစား: {label}\nပမာဏ: {item.amount:,.2f} {item.currency}\n"
-        f"Category: {item.category}\nID: {item.id}",
-        reply_markup=main_menu(),
+        "🧾 စာရင်းသိမ်းဆည်းမီ စစ်ဆေးပါ\\n"
+        f"အမျိုးအစား: {kind_label}\\n"
+        f"ပမာဏ: {data.get('amount')} {data.get('currency')}\\n"
+        f"Category: {data.get('category')}\\n"
+        f"မှတ်ချက်: {note or 'မရှိ'}",
+        reply_markup=confirm_transaction_keyboard(),
     )
 
 
@@ -322,3 +325,39 @@ async def export(message: Message, session, settings):
         BufferedInputFile(data.read(), filename="my_expenses.xlsx"),
         caption=f"သင့်ကိုယ်ပိုင်စာရင်း Excel ဖိုင် ({len(items)} records)",
     )
+
+
+@router.callback_query(F.data.in_({"tx:confirm", "tx:cancel"}))
+async def transaction_confirmation(callback: CallbackQuery, session, state: FSMContext):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer()
+        return
+    if await state.get_state() != ConfirmTransaction.confirm.state:
+        await callback.answer("ဒီအတည်ပြုမှု သက်တမ်းကုန်သွားပါပြီ။", show_alert=True)
+        return
+    if callback.data == "tx:cancel":
+        await state.clear()
+        await callback.message.edit_text("စာရင်းသိမ်းဆည်းခြင်းကို ပယ်ဖျက်လိုက်ပါပြီ။")
+        await callback.answer()
+        await callback.message.answer("ပင်မ Menu ကို ပြန်ရောက်ပါပြီ။", reply_markup=main_menu())
+        return
+    data = await state.get_data()
+    try:
+        item = await add_transaction(
+            session, callback.from_user.id, data["kind"], parse_amount(data["amount"]),
+            data["currency"], data["category"], data.get("note", ""),
+        )
+    except (ValueError, KeyError):
+        await state.clear()
+        await callback.message.edit_text("စာရင်းသိမ်းရာတွင် ပြဿနာရှိနေပါတယ်။ ပြန်စမ်းကြည့်ပါ။")
+        await callback.answer()
+        return
+    await state.clear()
+    label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
+    await callback.message.edit_text(
+        f"✅ စာရင်းသွင်းပြီးပါပြီ\\nအမျိုးအစား: {label}\\n"
+        f"ပမာဏ: {item.amount:,.2f} {item.currency}\\n"
+        f"Category: {item.category}\\nID: {item.id}"
+    )
+    await callback.answer("သိမ်းဆည်းပြီးပါပြီ")
+    await callback.message.answer("နောက်ထပ် လုပ်ဆောင်ချက် ရွေးပါ။", reply_markup=main_menu())
