@@ -56,9 +56,10 @@ A GitHub Actions workflow runs unit tests on pushes and pull requests.
 - Transaction read/update/delete queries include the authenticated user ID.
 - Delete actions require confirmation and are re-authorized at deletion time.
 - Do not commit .env, bot tokens, database passwords, or backups.
-- The bot currently uses long polling and in-memory FSM storage; a bot restart clears unfinished form states.
+- The bot uses long polling and Redis-backed FSM storage; unfinished forms survive bot container restarts while Redis volume remains intact.
 - Database schema creation uses SQLAlchemy create_all; a migration framework should be added before schema changes in production.
-- Configure and test encrypted off-site backups before production use.
+- Run `bash scripts/backup_database.sh` to create a verified local compressed PostgreSQL backup; the script retains the latest 14 days.
+- Local backups are not off-site backups. Configure encrypted off-site backup storage and test restore before production use.
 
 ## Status
 Source implementation and automated unit-test definitions are in the repository. Deployment and live Telegram/PostgreSQL end-to-end testing must still be completed on the VPS before production use.
