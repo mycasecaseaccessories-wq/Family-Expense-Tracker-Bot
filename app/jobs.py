@@ -6,14 +6,7 @@ from sqlalchemy import func, or_, select
 
 from app.db import Transaction
 from app.extended_db import RecurringSchedule, UserPreference
-
-
-def _next_run(frequency: str, previous: datetime) -> datetime:
-    return previous + {
-        "daily": timedelta(days=1),
-        "weekly": timedelta(days=7),
-        "monthly": timedelta(days=30),
-    }.get(frequency, timedelta(days=1))
+from app.scheduling import next_run_at
 
 
 async def run_background_jobs(bot, sessions, timezone_info):
@@ -40,7 +33,7 @@ async def run_background_jobs(bot, sessions, timezone_info):
                         category=row.category,
                         note=row.note,
                     ))
-                    row.next_run_at = _next_run(row.frequency, row.next_run_at)
+                    row.next_run_at = next_run_at(row.frequency, row.next_run_at)
                     try:
                         await bot.send_message(
                             row.user_id,
