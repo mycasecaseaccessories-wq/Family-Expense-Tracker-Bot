@@ -56,11 +56,11 @@ async def help_command(message: Message):
         "/today - ဒီနေ့စာရင်း\n/month - လစဉ်စာရင်း\n"
         "/history - နောက်ဆုံးမှတ်တမ်း 20 ခု\n/categories - Category ကြည့်ရန်\n"
         "/edit ID - စာရင်းပြင်ရန်\n/delete ID - စာရင်းဖျက်ရန်\n"
-        "/export - Excel ထုတ်ရန်\\n"
-        "/dashboard - စုစုပေါင်းငွေကြေးအခြေအနေ\\n"
-        "/analytics - လစဉ် Category ခွဲခြမ်းစိတ်ဖြာမှု\\n"
-        "/budget - Budget ကြည့်ရန်\\n"
-        "/budget MMK monthly 500000 - Budget သတ်မှတ်ရန်\\n"
+        "/export - Excel ထုတ်ရန်\n"
+        "/dashboard - စုစုပေါင်းငွေကြေးအခြေအနေ\n"
+        "/analytics - လစဉ် Category ခွဲခြမ်းစိတ်ဖြာမှု\n"
+        "/budget - Budget ကြည့်ရန်\n"
+        "/budget MMK monthly 500000 - Budget သတ်မှတ်ရန်\n"
         "/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
         reply_markup=main_menu(),
     )
@@ -253,8 +253,8 @@ async def budget_command(message: Message, session, settings):
         budgets = await get_user_budgets(session, uid(message))
         if not budgets:
             await message.answer(
-                "Budget မသတ်မှတ်ရသေးပါ။\\n"
-                "သတ်မှတ်ရန်: /budget MMK monthly 500000\\n"
+                "Budget မသတ်မှတ်ရသေးပါ။\n"
+                "သတ်မှတ်ရန်: /budget MMK monthly 500000\n"
                 "နေ့စဉ် Budget ဥပမာ: /budget THB daily 300"
             )
             return
@@ -262,8 +262,8 @@ async def budget_command(message: Message, session, settings):
         for item in budgets:
             label = "နေ့စဉ်" if item.period == "daily" else "လစဉ်"
             lines.append(f"• {label}: {item.limit_amount:,.2f} {item.currency}")
-        lines.append("\\nပြင်ရန်: /budget MMK monthly 500000")
-        await message.answer("\\n".join(lines), reply_markup=main_menu())
+        lines.append("\nပြင်ရန်: /budget MMK monthly 500000")
+        await message.answer("\n".join(lines), reply_markup=main_menu())
         return
     if len(parts) != 4:
         await message.answer("အသုံးပြုပုံ: /budget MMK monthly 500000")
@@ -273,7 +273,7 @@ async def budget_command(message: Message, session, settings):
         amount = parse_amount(parts[3])
         item = await set_budget(session, uid(message), currency, period, amount)
     except ValueError as exc:
-        await message.answer(f"မမှန်ကန်ပါ။ {exc}\\nဥပမာ: /budget MMK monthly 500000")
+        await message.answer(f"မမှန်ကန်ပါ။ {exc}\nဥပမာ: /budget MMK monthly 500000")
         return
     label = "နေ့စဉ်" if item.period == "daily" else "လစဉ်"
     await message.answer(
@@ -471,5 +471,5 @@ async def transaction_confirmation(callback: CallbackQuery, session, state: FSMC
                 elif percent >= 80:
                     alerts.append(f"⚠️ {label} Budget {percent:.0f}% အသုံးပြုပြီးပါပြီ")
         if alerts:
-            await callback.message.answer("\\n".join(alerts))
+            await callback.message.answer("\n".join(alerts))
     await callback.message.answer("နောက်ထပ် လုပ်ဆောင်ချက် ရွေးပါ။", reply_markup=main_menu())
