@@ -252,7 +252,8 @@ async def analytics(message: Message, session, settings):
 @router.message(Command("budget"))
 @router.message(F.text == "🎯 Budget")
 async def budget_command(message: Message, session, settings):
-    parts = (message.text or "").split()
+    raw = (message.text or "").strip()
+    parts = raw.split()
     if len(parts) == 1 or raw == "🎯 Budget":
         budgets = await get_user_budgets(session, uid(message))
         if not budgets:
