@@ -61,6 +61,7 @@ async def help_command(message: Message):
         "/analytics - လစဉ် Category ခွဲခြမ်းစိတ်ဖြာမှု\n"
         "/budget - Budget ကြည့်ရန်\n"
         "/budget MMK monthly 500000 - Budget သတ်မှတ်ရန်\n"
+        "/search keyword - မှတ်တမ်းရှာရန်\n"
         "/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
         reply_markup=main_menu(),
     )
