@@ -5,7 +5,7 @@ Private-chat Telegram personal finance tracker. User data is isolated by Telegra
 Income/expense, categories, daily/monthly summaries, history/edit/delete, XLSX export, budgets, analytics, search and savings goals. Redis FSM, PostgreSQL and Docker Compose are included.
 
 ## Extended commands
-- /wallets, /wallet_create NAME MMK [OPENING_BALANCE], /transfer FROM_ID TO_ID AMOUNT [NOTE]
+- /wallets (opening balance only), /wallet_create NAME MMK [OPENING_BALANCE], /transfer FROM_ID TO_ID AMOUNT [NOTE] (transfer ledger only; no automatic balance reconciliation)
 - /recurring, /recurring add expense 5000 MMK monthly Food, /recurring_run (manual due-run)
 - /debt, /debt add borrowed PERSON MMK AMOUNT, /debt pay ID AMOUNT
 - Send a receipt photo to save it; /receipts lists recent receipts.
