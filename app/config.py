@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 class Settings:
     bot_token: str
     database_url: str
+    redis_url: str
     timezone: ZoneInfo
 
 def load_settings() -> Settings:
@@ -18,5 +19,6 @@ def load_settings() -> Settings:
     return Settings(
         bot_token=token,
         database_url=database_url,
+        redis_url=os.getenv("REDIS_URL", "redis://redis:6379/0").strip(),
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Asia/Yangon")),
     )
