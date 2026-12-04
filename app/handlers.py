@@ -56,7 +56,12 @@ async def help_command(message: Message):
         "/today - ဒီနေ့စာရင်း\n/month - လစဉ်စာရင်း\n"
         "/history - နောက်ဆုံးမှတ်တမ်း 20 ခု\n/categories - Category ကြည့်ရန်\n"
         "/edit ID - စာရင်းပြင်ရန်\n/delete ID - စာရင်းဖျက်ရန်\n"
-        "/export - Excel ထုတ်ရန်\n/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
+        "/export - Excel ထုတ်ရန်\\n"
+        "/dashboard - စုစုပေါင်းငွေကြေးအခြေအနေ\\n"
+        "/analytics - လစဉ် Category ခွဲခြမ်းစိတ်ဖြာမှု\\n"
+        "/budget - Budget ကြည့်ရန်\\n"
+        "/budget MMK monthly 500000 - Budget သတ်မှတ်ရန်\\n"
+        "/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
         reply_markup=main_menu(),
     )
 
