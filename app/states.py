@@ -13,3 +13,6 @@ class EditTransaction(StatesGroup):
     currency = State()
     category = State()
     note = State()
+
+class ConfirmTransaction(StatesGroup):
+    confirm = State()
