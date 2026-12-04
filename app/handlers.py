@@ -9,7 +9,7 @@ from app.db import Category
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
-    add_transaction, budget_progress, delete_transaction, excel_file, get_transaction,
+    add_transaction, budget_progress, category_summary, delete_transaction, excel_file, get_transaction,
     get_user_budgets, get_user_transactions, lifetime_summary, parse_amount, register_user, set_budget, summary, update_transaction,
 )
 
@@ -217,6 +217,27 @@ async def dashboard(message: Message, session):
     lines.append("မှတ်ချက်: MMK နှင့် THB ကို သီးခြားတွက်ချက်ထားပြီး အလိုအလျောက် ငွေလဲမတွက်ပါ။")
     await message.answer("\n".join(lines), reply_markup=main_menu())
 
+
+
+@router.message(Command("analytics"))
+@router.message(F.text == "📊 Analytics")
+async def analytics(message: Message, session, settings):
+    now = datetime.now(settings.timezone)
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+    rows = await category_summary(session, uid(message), start, end)
+    if not rows:
+        await message.answer("ဒီလအတွက် Analytics မှတ်တမ်း မရှိသေးပါ။", reply_markup=main_menu())
+        return
+    lines = [f"📊 {now:%Y-%m} Category Analytics"]
+    for kind in ("expense", "income"):
+        label = "💸 အသုံးစရိတ်" if kind == "expense" else "💰 ဝင်ငွေ"
+        matching = [row for row in rows if row[0] == kind]
+        if matching:
+            lines.extend(["", label])
+            for _, currency, category, amount in matching[:10]:
+                lines.append(f"• {category}: {amount:,.2f} {currency}")
+    await message.answer("\\n".join(lines), reply_markup=main_menu())
 
 
 @router.message(Command("budget"))
