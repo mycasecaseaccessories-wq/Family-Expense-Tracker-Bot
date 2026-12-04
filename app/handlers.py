@@ -5,7 +5,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
-from app.db import Category
+from app.db import Category, PilotInterest
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
@@ -607,3 +607,49 @@ async def transaction_confirmation(callback: CallbackQuery, session, state: FSMC
         if alerts:
             await callback.message.answer("\n".join(alerts))
     await callback.message.answer("နောက်ထပ် လုပ်ဆောင်ချက် ရွေးပါ။", reply_markup=main_menu())
+
+
+@router.message(Command("plans"))
+async def plans_command(message: Message):
+    await message.answer(
+        "💎 Family Expense Tracker — Pilot Plans\\n\\n"
+        "FREE\\n"
+        "• ဝင်ငွေ/အသုံးစရိတ် မှတ်တမ်း\\n"
+        "• Daily / Monthly Summary\\n"
+        "• Basic Budget နှင့် Categories\\n\\n"
+        "PLUS — အစီအစဉ်ရေးဆွဲနေဆဲ\\n"
+        "• Excel Export နှင့် Advanced Reports\\n"
+        "• Scheduled Monthly Summary\\n\\n"
+        "LIFETIME — အစီအစဉ်ရေးဆွဲနေဆဲ\\n"
+        "• တစ်ကြိမ်ပေးချေပြီး သတ်မှတ်ထားသော Feature များကို အသုံးပြုခွင့်\\n\\n"
+        "လက်ရှိ Paid Plan / Payment ကို မဖွင့်ရသေးပါ။ Pilot စိတ်ဝင်စားကြောင်း /pilot ဖြင့် စာရင်းပေးနိုင်ပါတယ်။"
+    )
+
+
+@router.message(Command("pilot"))
+async def pilot_opt_in(message: Message, session):
+    user_id = uid(message)
+    interest = await session.get(PilotInterest, user_id)
+    if interest is None:
+        session.add(PilotInterest(user_id=user_id, market="both", status="interested"))
+        await session.commit()
+        await message.answer(
+            "✅ Pilot စိတ်ဝင်စားသူစာရင်းထဲ ထည့်ပြီးပါပြီ။\\n"
+            "ဒါဟာ Payment လုပ်ထားခြင်း မဟုတ်ပါ။ Paid Plan စတင်မည့်အချိန်နှင့် စျေးနှုန်းကို သီးခြားကြေညာပါမယ်။"
+        )
+    else:
+        if interest.status != "interested":
+            interest.status = "interested"
+            await session.commit()
+        await message.answer("သင့် Pilot စာရင်းကို အတည်ပြုပြီးပါပြီ။")
+
+
+@router.message(Command("pilot_cancel"))
+async def pilot_opt_out(message: Message, session):
+    interest = await session.get(PilotInterest, uid(message))
+    if interest is None:
+        await message.answer("Pilot စာရင်းထဲမှာ မရှိသေးပါ။")
+        return
+    interest.status = "withdrawn"
+    await session.commit()
+    await message.answer("Pilot စာရင်းမှ ဖယ်ရှားပြီးပါပြီ။")
