@@ -9,8 +9,8 @@ from app.db import Category
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
-    add_transaction, delete_transaction, excel_file, get_transaction,
-    get_user_transactions, lifetime_summary, parse_amount, register_user, summary, update_transaction,
+    add_transaction, budget_progress, delete_transaction, excel_file, get_transaction,
+    get_user_budgets, get_user_transactions, lifetime_summary, parse_amount, register_user, set_budget, summary, update_transaction,
 )
 
 router = Router()
@@ -216,6 +216,43 @@ async def dashboard(message: Message, session):
         lines.append("စာရင်းမရှိသေးပါ။ အသုံးစရိတ် သို့မဟုတ် ဝင်ငွေ စတင်ထည့်နိုင်ပါတယ်။")
     lines.append("မှတ်ချက်: MMK နှင့် THB ကို သီးခြားတွက်ချက်ထားပြီး အလိုအလျောက် ငွေလဲမတွက်ပါ။")
     await message.answer("\n".join(lines), reply_markup=main_menu())
+
+
+
+@router.message(Command("budget"))
+async def budget_command(message: Message, session, settings):
+    parts = (message.text or "").split()
+    if len(parts) == 1:
+        budgets = await get_user_budgets(session, uid(message))
+        if not budgets:
+            await message.answer(
+                "Budget မသတ်မှတ်ရသေးပါ။\\n"
+                "သတ်မှတ်ရန်: /budget MMK monthly 500000\\n"
+                "နေ့စဉ် Budget ဥပမာ: /budget THB daily 300"
+            )
+            return
+        lines = ["🎯 သင့် Budget များ"]
+        for item in budgets:
+            label = "နေ့စဉ်" if item.period == "daily" else "လစဉ်"
+            lines.append(f"• {label}: {item.limit_amount:,.2f} {item.currency}")
+        lines.append("\\nပြင်ရန်: /budget MMK monthly 500000")
+        await message.answer("\\n".join(lines), reply_markup=main_menu())
+        return
+    if len(parts) != 4:
+        await message.answer("အသုံးပြုပုံ: /budget MMK monthly 500000")
+        return
+    currency, period = parts[1].upper(), parts[2].lower()
+    try:
+        amount = parse_amount(parts[3])
+        item = await set_budget(session, uid(message), currency, period, amount)
+    except ValueError as exc:
+        await message.answer(f"မမှန်ကန်ပါ။ {exc}\\nဥပမာ: /budget MMK monthly 500000")
+        return
+    label = "နေ့စဉ်" if item.period == "daily" else "လစဉ်"
+    await message.answer(
+        f"✅ {label} Budget သတ်မှတ်ပြီးပါပြီ: {item.limit_amount:,.2f} {item.currency}",
+        reply_markup=main_menu(),
+    )
 
 
 @router.message(Command("history"))
