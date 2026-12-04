@@ -6,9 +6,16 @@ from aiogram.types import Message, BufferedInputFile
 from sqlalchemy import select
 from app.db import Transaction
 from app.extended_db import Wallet, WalletTransfer, RecurringSchedule, Debt, DebtPayment, Receipt, UserPreference, Entitlement, PlanPrice
-from app.services import parse_amount, add_transaction, excel_file
+from app.services import parse_amount, add_transaction, excel_file, register_user
 router=Router()
 router.message.filter(F.chat.type=="private")
+
+@router.message.middleware()
+async def ensure_extended_user(handler, event, data):
+ if event.from_user:
+  await register_user(data["session"], event.from_user.id, event.from_user.first_name or "")
+ return await handler(event, data)
+
 def uid(m): return m.from_user.id
 
 @router.message(Command("wallets"))
@@ -51,10 +58,10 @@ async def recurring(m:Message,session):
   rows=list(await session.scalars(select(RecurringSchedule).where(RecurringSchedule.user_id==uid(m),RecurringSchedule.active.is_(True))))
   await m.answer("🔁 Recurring\n"+("\n".join(f"#{x.id} {x.kind} {x.amount} {x.currency} {x.category} / {x.frequency}" for x in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /recurring add expense 5000 MMK monthly Food")
   return
- if len(p)==7 and p[1]=="add" and p[2] in ("expense","income") and p[4].upper() in ("MMK","THB") and p[5] in ("daily","weekly","monthly"):
+ if len(p)==6 and p[1]=="add" and p[2] in ("expense","income") and p[4].upper() in ("MMK","THB") and p[5] in ("daily","weekly","monthly"):
   try: amount=parse_amount(p[3])
   except ValueError as e: await m.answer(str(e)); return
-  row=RecurringSchedule(user_id=uid(m),kind=p[2],amount=amount,currency=p[4].upper(),frequency=p[5],category=p[6][:64],note="",next_run_at=datetime.now(timezone.utc)+timedelta(days=1),active=True)
+  row=RecurringSchedule(user_id=uid(m),kind=p[2],amount=amount,currency=p[4].upper(),frequency=p[5],category=p[6][:64],note="",next_run_at=datetime.now(timezone.utc)+{"daily":timedelta(days=1),"weekly":timedelta(days=7),"monthly":timedelta(days=30)}[p[5]],active=True)
   session.add(row); await session.commit(); await m.answer(f"✅ Recurring #{row.id} ထည့်ပြီးပါပြီ။ ပထမဆုံး run ကို 24 နာရီအကြာ သတ်မှတ်ထားပါတယ်။")
   return
  await m.answer("အသုံးပြုပုံ: /recurring add expense 5000 MMK monthly Food")
@@ -123,7 +130,7 @@ async def report_schedule(m:Message,session):
   if pref is None: pref=UserPreference(user_id=uid(m)); session.add(pref)
   pref.monthly_report_enabled=p[1].lower()=="on"; await session.commit()
   await m.answer("Monthly report "+("enabled" if pref.monthly_report_enabled else "disabled")); return
- await m.answer("အသုံးပြုပုံ: /report_schedule on သို့မဟုတ် off (scheduled delivery worker ကို deployment phase တွင် ဖွင့်ပါမည်)")
+ await m.answer("အသုံးပြုပုံ: /report_schedule on သို့မဟုတ် off ")
 
 @router.message(Command("myplan"))
 async def myplan(m:Message,session):
