@@ -275,3 +275,38 @@ async def contribute_savings_goal(session, user_id: int, goal_id: int, amount: D
     goal.saved_amount += amount
     await session.commit()
     return goal
+
+
+async def create_category(session, user_id: int, kind: str, name: str):
+    clean_name = name.strip()[:64]
+    if kind not in ("expense", "income") or not clean_name:
+        raise ValueError("Invalid category type or name")
+    existing = await session.scalar(
+        select(Category).where(
+            Category.user_id == user_id,
+            Category.kind == kind,
+            Category.name == clean_name,
+        )
+    )
+    if existing is not None:
+        return existing, False
+    category = Category(user_id=user_id, kind=kind, name=clean_name)
+    session.add(category)
+    await session.commit()
+    await session.refresh(category)
+    return category, True
+
+
+async def remove_category(session, user_id: int, kind: str, name: str):
+    category = await session.scalar(
+        select(Category).where(
+            Category.user_id == user_id,
+            Category.kind == kind,
+            Category.name == name.strip(),
+        )
+    )
+    if category is None:
+        return False
+    await session.delete(category)
+    await session.commit()
+    return True
