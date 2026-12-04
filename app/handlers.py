@@ -656,3 +656,15 @@ async def pilot_opt_out(message: Message, session):
     interest.status = "withdrawn"
     await session.commit()
     await message.answer("Pilot စာရင်းမှ ဖယ်ရှားပြီးပါပြီ။")
+
+
+@router.message(Command("admin"))
+async def admin_command(message: Message, settings):
+    if message.from_user.id not in settings.admin_user_ids:
+        await message.answer("⛔ ဒီလုပ်ဆောင်ချက်ကို Admin သာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    await message.answer(
+        "🛠 Admin Access Enabled\\n"
+        f"Admin Telegram ID: {message.from_user.id}\\n"
+        "Payment approval workflow ကို နောက်တစ်ဆင့်တွင် ချိတ်ဆက်ပါမည်။"
+    )
