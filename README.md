@@ -15,13 +15,16 @@ Private-chat Telegram income and expense tracker. Each Telegram account has isol
 - Delete with confirmation; ownership checked by Telegram user ID
 - Personal XLSX export (up to the latest 10,000 records)
 - /cancel to cancel an in-progress flow
+- Quick currency and category selection buttons
+- Review-before-save confirmation for new transactions
+- Lifetime dashboard showing income, expense and balance separately for MMK and THB
 
 ## Commands
 - /start, /help
 - /add or menu button: add expense
 - /income or menu button: add income
 - /today, /month
-- /history, /categories
+- /history, /categories, /dashboard
 - /edit ID, /delete ID
 - /export
 - /cancel
