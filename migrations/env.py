@@ -1,8 +1,13 @@
+import os
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 from app.db import Base
 import app.extended_db
 config=context.config
+url=os.getenv("DATABASE_URL","postgresql+psycopg://expense_app:replace_me@db:5432/expense_tracker")
+url=url.replace("postgresql+asyncpg://","postgresql+psycopg://")
+url=url.replace("postgresql://","postgresql+psycopg://",1) if "://" in url and "+psycopg" not in url else url
+config.set_main_option("sqlalchemy.url",url.replace("%","%%"))
 target_metadata=Base.metadata
 def run_migrations_offline():
  context.configure(url=config.get_main_option("sqlalchemy.url"),target_metadata=target_metadata,literal_binds=True,dialect_opts={"paramstyle":"named"})
