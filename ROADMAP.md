@@ -51,3 +51,15 @@ This roadmap tracks shipped code separately from VPS rollout and production veri
 - [ ] Configure off-site backups before production use
 
 Never run docker compose down -v during deployment; it deletes named data volumes.
+
+
+## Phase 10 — Monetization Pilot Preparation
+- [x] Approve Myanmar + international target markets
+- [x] Approve subscription + lifetime revenue models
+- [x] Add /plans command for proposed tiers
+- [x] Add voluntary /pilot and /pilot_cancel interest registration
+- [ ] Confirm Stars pricing and owner reward withdrawal eligibility
+- [ ] Add Stars invoice, pre-checkout, successful-payment and refund handling
+- [ ] Add subscription entitlements, expiry and lifetime purchase records
+- [ ] Publish Terms, Privacy and payment support policies
+- [ ] Run invite-only paid pilot after test payments and compliance review
