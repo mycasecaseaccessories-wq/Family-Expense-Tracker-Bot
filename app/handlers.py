@@ -253,7 +253,7 @@ async def analytics(message: Message, session, settings):
 @router.message(F.text == "🎯 Budget")
 async def budget_command(message: Message, session, settings):
     parts = (message.text or "").split()
-    if len(parts) == 1:
+    if len(parts) == 1 or raw == "🎯 Budget":
         budgets = await get_user_budgets(session, uid(message))
         if not budgets:
             await message.answer(
@@ -291,7 +291,7 @@ async def budget_command(message: Message, session, settings):
 async def savings_goal_command(message: Message, session):
     raw = (message.text or "").strip()
     parts = raw.split(maxsplit=3)
-    if len(parts) == 1 or (len(parts) == 2 and parts[1].lower() == "list"):
+    if len(parts) == 1 or raw == "🐷 Savings" or (len(parts) == 2 and parts[1].lower() == "list"):
         goals = await get_user_savings_goals(session, uid(message))
         if not goals:
             await message.answer(
@@ -355,7 +355,11 @@ async def savings_goal_command(message: Message, session):
 @router.message(Command("search"))
 @router.message(F.text == "🔎 Search")
 async def search_command(message: Message, session):
-    parts = (message.text or "").split(maxsplit=1)
+    raw = (message.text or "").strip()
+    if raw == "🔎 Search":
+        await message.answer("ရှာဖွေရန်: /search စားသောက်စရိတ်")
+        return
+    parts = raw.split(maxsplit=1)
     if len(parts) != 2 or not parts[1].strip():
         await message.answer("ရှာဖွေရန်: /search စားသောက်စရိတ်")
         return
