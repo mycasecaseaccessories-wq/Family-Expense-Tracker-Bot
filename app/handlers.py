@@ -10,7 +10,7 @@ from app.keyboards import (category_keyboard, confirm_transaction_keyboard, curr
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
     add_transaction, delete_transaction, excel_file, get_transaction,
-    get_user_transactions, parse_amount, register_user, summary, update_transaction,
+    get_user_transactions, lifetime_summary, parse_amount, register_user, summary, update_transaction,
 )
 
 router = Router()
@@ -191,6 +191,31 @@ async def month(message: Message, session, settings):
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
     await send_summary(message, session, start, end, f"🗓 {now:%Y-%m} လစဉ်စာရင်း")
+
+
+@router.message(Command("dashboard"))
+@router.message(F.text == "📈 Dashboard")
+async def dashboard(message: Message, session):
+    rows = await lifetime_summary(session, uid(message))
+    totals = {(kind, currency): amount or 0 for kind, currency, amount in rows}
+    lines = ["📈 ကိုယ်ပိုင်ငွေကြေး Dashboard", "", "📊 စုစုပေါင်းမှတ်တမ်း"]
+    has_data = False
+    for currency in ("MMK", "THB"):
+        income = totals.get(("income", currency), 0)
+        expense = totals.get(("expense", currency), 0)
+        if income or expense:
+            has_data = True
+            balance = income - expense
+            lines.extend([
+                f"💰 ဝင်ငွေ: {income:,.2f} {currency}",
+                f"💸 အသုံးစရိတ်: {expense:,.2f} {currency}",
+                f"💵 လက်ကျန်: {balance:,.2f} {currency}",
+                "",
+            ])
+    if not has_data:
+        lines.append("စာရင်းမရှိသေးပါ။ အသုံးစရိတ် သို့မဟုတ် ဝင်ငွေ စတင်ထည့်နိုင်ပါတယ်။")
+    lines.append("မှတ်ချက်: MMK နှင့် THB ကို သီးခြားတွက်ချက်ထားပြီး အလိုအလျောက် ငွေလဲမတွက်ပါ။")
+    await message.answer("\n".join(lines), reply_markup=main_menu())
 
 
 @router.message(Command("history"))
