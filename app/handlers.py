@@ -67,8 +67,8 @@ async def help_command(message: Message):
         "/goal contribute 1 50000 - ငွေဖြည့်ရန်\n"
         "/category_add expense အမည် - Category အသစ်\n"
         "/category_delete expense အမည် - Category ဖယ်ရှားရန်\n"
-        "/plans - Plan များနှင့် စျေးနှုန်းကြည့်ရန်\\n"
-        "/wallets, /recurring, /debt - အဆင့်မြင့်စီမံခန့်ခွဲမှု\\n"
+        "/plans - Plan များနှင့် စျေးနှုန်းကြည့်ရန်\n"
+        "/wallets, /recurring, /debt - အဆင့်မြင့်စီမံခန့်ခွဲမှု\n"
         "/cancel - လက်ရှိလုပ်ဆောင်မှုရပ်ရန်",
         reply_markup=main_menu(),
     )
@@ -286,7 +286,7 @@ async def analytics(message: Message, session, settings):
             lines.extend(["", label])
             for _, currency, category, amount in matching[:10]:
                 lines.append(f"• {category}: {amount:,.2f} {currency}")
-    await message.answer("\\n".join(lines), reply_markup=main_menu())
+    await message.answer("\n".join(lines), reply_markup=main_menu())
 
 
 @router.message(Command("budget"))
