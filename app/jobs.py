@@ -13,6 +13,7 @@ async def run_background_jobs(bot, sessions, timezone_info):
     while True:
         try:
             now = datetime.now(timezone.utc)
+            recurring_notifications = []
             async with sessions() as session:
                 due = list(await session.scalars(
                     select(RecurringSchedule)
@@ -34,14 +35,18 @@ async def run_background_jobs(bot, sessions, timezone_info):
                         note=row.note,
                     ))
                     row.next_run_at = next_run_at(row.frequency, row.next_run_at)
-                    try:
-                        await bot.send_message(
-                            row.user_id,
-                            f"🔁 Recurring: {row.amount:,.2f} {row.currency} — {row.category}",
-                        )
-                    except Exception:
-                        logging.exception("Could not notify recurring transaction user_id=%s", row.user_id)
+                    recurring_notifications.append((
+                        row.user_id,
+                        f"🔁 Recurring: {row.amount:,.2f} {row.currency} — {row.category}",
+                    ))
                 await session.commit()
+
+            # Notify only after the database transaction has committed.
+            for user_id, message_text in recurring_notifications:
+                try:
+                    await bot.send_message(user_id, message_text)
+                except Exception:
+                    logging.exception("Could not notify recurring transaction user_id=%s", user_id)
 
             local = datetime.now(timezone_info)
             if local.day == 1 and local.hour == 8:
