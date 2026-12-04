@@ -6,7 +6,8 @@ from aiogram.types import Message, BufferedInputFile
 from sqlalchemy import select
 from app.db import Transaction
 from app.extended_db import Wallet, WalletTransfer, RecurringSchedule, Debt, DebtPayment, Receipt, UserPreference, Entitlement, PlanPrice
-from app.services import parse_amount, add_transaction, excel_file, register_user
+from app.services import parse_amount, excel_file, register_user
+from app.scheduling import next_run_at
 router=Router()
 router.message.filter(F.chat.type=="private")
 
@@ -61,8 +62,8 @@ async def recurring(m:Message,session):
  if len(p)==7 and p[1]=="add" and p[2] in ("expense","income") and p[4].upper() in ("MMK","THB") and p[5] in ("daily","weekly","monthly"):
   try: amount=parse_amount(p[3])
   except ValueError as e: await m.answer(str(e)); return
-  row=RecurringSchedule(user_id=uid(m),kind=p[2],amount=amount,currency=p[4].upper(),frequency=p[5],category=p[6][:64],note="",next_run_at=datetime.now(timezone.utc)+{"daily":timedelta(days=1),"weekly":timedelta(days=7),"monthly":timedelta(days=30)}[p[5]],active=True)
-  session.add(row); await session.commit(); await m.answer(f"✅ Recurring #{row.id} ထည့်ပြီးပါပြီ။ ပထမဆုံး run ကို 24 နာရီအကြာ သတ်မှတ်ထားပါတယ်။")
+  row=RecurringSchedule(user_id=uid(m),kind=p[2],amount=amount,currency=p[4].upper(),frequency=p[5],category=p[6][:64],note="",next_run_at=next_run_at(p[5], datetime.now(timezone.utc)),active=True)
+  session.add(row); await session.commit(); await m.answer(f"✅ Recurring #{row.id} ထည့်ပြီးပါပြီ။ ပထမဆုံး run ကို {row.next_run_at:%Y-%m-%d %H:%M} UTC သတ်မှတ်ထားပါတယ်။")
   return
  await m.answer("အသုံးပြုပုံ: /recurring add expense 5000 MMK monthly Food")
 
@@ -71,9 +72,8 @@ async def recurring_run(m:Message,session):
  rows=list(await session.scalars(select(RecurringSchedule).where(RecurringSchedule.user_id==uid(m),RecurringSchedule.active.is_(True),RecurringSchedule.next_run_at<=datetime.now(timezone.utc)).with_for_update(skip_locked=True)))
  count=0
  for row in rows:
-  await add_transaction(session,row.user_id,row.kind,row.amount,row.currency,row.category,row.note)
-  delta={"daily":timedelta(days=1),"weekly":timedelta(days=7),"monthly":timedelta(days=30)}[row.frequency]
-  row.next_run_at=row.next_run_at+delta; count+=1
+  session.add(Transaction(user_id=row.user_id,kind=row.kind,amount=row.amount,currency=row.currency,category=row.category,note=row.note))
+  row.next_run_at=next_run_at(row.frequency,row.next_run_at); count+=1
  await session.commit(); await m.answer(f"Due schedule processed: {count}")
 
 @router.message(Command("debt"))
