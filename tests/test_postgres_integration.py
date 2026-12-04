@@ -10,10 +10,13 @@ from app.db import Base, Category, User
 from app.services import (
     add_transaction,
     budget_progress,
+    create_category,
     contribute_savings_goal,
     create_savings_goal,
     get_user_transactions,
     register_user,
+    remove_category,
+    search_transactions,
     set_budget,
 )
 
@@ -57,6 +60,31 @@ class PostgresIntegrationTests(unittest.IsolatedAsyncioTestCase):
         other = await get_user_transactions(self.session, 900003)
         self.assertEqual(len(own), 1)
         self.assertEqual(other, [])
+
+    async def test_custom_categories_are_user_scoped(self):
+        await register_user(self.session, 900007, "Category Owner")
+        category, created = await create_category(
+            self.session, 900007, "expense", "Books"
+        )
+        self.assertTrue(created)
+        self.assertEqual(category.name, "Books")
+        self.assertTrue(await remove_category(self.session, 900007, "expense", "Books"))
+        self.assertFalse(await remove_category(self.session, 900008, "expense", "Books"))
+
+    async def test_search_matches_category_and_note_only_for_owner(self):
+        await register_user(self.session, 900009, "Search Owner")
+        await register_user(self.session, 900010, "Other User")
+        await add_transaction(
+            self.session, 900009, "expense", Decimal("50.00"),
+            "THB", "Transport", "taxi home",
+        )
+        await add_transaction(
+            self.session, 900010, "expense", Decimal("70.00"),
+            "THB", "Transport", "taxi",
+        )
+        matches = await search_transactions(self.session, 900009, "taxi")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].note, "taxi home")
 
     async def test_budget_progress_uses_only_owners_currency_and_period(self):
         await register_user(self.session, 900004, "Budget User")
