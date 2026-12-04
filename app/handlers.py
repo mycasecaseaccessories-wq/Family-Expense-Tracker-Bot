@@ -292,8 +292,8 @@ async def savings_goal_command(message: Message, session):
         goals = await get_user_savings_goals(session, uid(message))
         if not goals:
             await message.answer(
-                "စုငွေရည်မှန်းချက် မရှိသေးပါ။\\n"
-                "အသစ်ထည့်ရန်: /goal add MMK 1000000 Emergency Fund\\n"
+                "စုငွေရည်မှန်းချက် မရှိသေးပါ။\n"
+                "အသစ်ထည့်ရန်: /goal add MMK 1000000 Emergency Fund\n"
                 "ငွေဖြည့်ရန်: /goal contribute 1 50000"
             )
             return
@@ -301,12 +301,12 @@ async def savings_goal_command(message: Message, session):
         for goal in goals:
             percent = goal.saved_amount / goal.target_amount * 100
             lines.append(
-                f"#{goal.id} {goal.title}\\n"
+                f"#{goal.id} {goal.title}\n"
                 f"{goal.saved_amount:,.2f} / {goal.target_amount:,.2f} {goal.currency} "
                 f"({percent:.1f}%)"
             )
-        lines.append("\\nငွေဖြည့်ရန်: /goal contribute ID AMOUNT")
-        await message.answer("\\n".join(lines), reply_markup=main_menu())
+        lines.append("\nငွေဖြည့်ရန်: /goal contribute ID AMOUNT")
+        await message.answer("\n".join(lines), reply_markup=main_menu())
         return
     if len(parts) == 4 and parts[1].lower() == "add":
         currency = parts[2].upper()
@@ -315,10 +315,10 @@ async def savings_goal_command(message: Message, session):
             title = parts[3].split(maxsplit=1)[1]
             goal = await create_savings_goal(session, uid(message), title, currency, amount)
         except (ValueError, IndexError) as exc:
-            await message.answer("အသုံးပြုပုံ: /goal add MMK 1000000 Emergency Fund\\nCurrency: MMK သို့မဟုတ် THB")
+            await message.answer("အသုံးပြုပုံ: /goal add MMK 1000000 Emergency Fund\nCurrency: MMK သို့မဟုတ် THB")
             return
         await message.answer(
-            f"✅ Savings Goal ဖန်တီးပြီးပါပြီ။\\n#{goal.id} {goal.title} — "
+            f"✅ Savings Goal ဖန်တီးပြီးပါပြီ။\n#{goal.id} {goal.title} — "
             f"{goal.target_amount:,.2f} {goal.currency}",
             reply_markup=main_menu(),
         )
@@ -338,14 +338,14 @@ async def savings_goal_command(message: Message, session):
             return
         percent = goal.saved_amount / goal.target_amount * 100
         await message.answer(
-            f"✅ ငွေဖြည့်ပြီးပါပြီ။\\n{goal.title}: "
+            f"✅ ငွေဖြည့်ပြီးပါပြီ။\n{goal.title}: "
             f"{goal.saved_amount:,.2f} / {goal.target_amount:,.2f} {goal.currency} "
             f"({percent:.1f}%)",
             reply_markup=main_menu(),
         )
         return
     await message.answer(
-        "အသုံးပြုပုံ:\\n/goal\\n/goal add MMK 1000000 Emergency Fund\\n/goal contribute 1 50000"
+        "အသုံးပြုပုံ:\n/goal\n/goal add MMK 1000000 Emergency Fund\n/goal contribute 1 50000"
     )
 
 
