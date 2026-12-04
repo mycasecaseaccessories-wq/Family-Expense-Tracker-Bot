@@ -146,3 +146,12 @@ def excel_file(items, timezone_info=None):
     wb.save(output)
     output.seek(0)
     return output
+
+async def lifetime_summary(session, user_id: int):
+    rows = await session.execute(
+        select(Transaction.kind, Transaction.currency, func.sum(Transaction.amount))
+        .where(Transaction.user_id == user_id)
+        .group_by(Transaction.kind, Transaction.currency)
+        .order_by(Transaction.kind, Transaction.currency)
+    )
+    return list(rows)
