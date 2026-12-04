@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from app.db import User, Category, Transaction, Budget
 
 DEFAULT_CATEGORIES = {
@@ -221,5 +221,19 @@ async def category_summary(session, user_id: int, start: datetime, end: datetime
         )
         .group_by(Transaction.kind, Transaction.currency, Transaction.category)
         .order_by(Transaction.kind, Transaction.currency, func.sum(Transaction.amount).desc())
+    )
+    return list(rows)
+
+
+async def search_transactions(session, user_id: int, query: str, limit: int = 20):
+    term = query.strip()[:80]
+    if not term:
+        return []
+    pattern = f"%{term}%"
+    rows = await session.scalars(
+        select(Transaction).where(
+            Transaction.user_id == user_id,
+            or_(Transaction.category.ilike(pattern), Transaction.note.ilike(pattern)),
+        ).order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(limit)
     )
     return list(rows)
