@@ -9,8 +9,8 @@ from app.db import Category
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.services import (
-    add_transaction, budget_progress, category_summary, contribute_savings_goal, create_savings_goal, delete_transaction, excel_file, get_transaction,
-    get_user_budgets, get_user_savings_goals, get_user_transactions, lifetime_summary, parse_amount, register_user, search_transactions, set_budget, summary, update_transaction,
+    add_transaction, budget_progress, category_summary, contribute_savings_goal, create_category, create_savings_goal, delete_transaction, excel_file, get_transaction,
+    get_user_budgets, get_user_savings_goals, get_user_transactions, lifetime_summary, parse_amount, register_user, remove_category, search_transactions, set_budget, summary, update_transaction,
 )
 
 router = Router()
@@ -154,6 +154,7 @@ async def note_step(message: Message, state: FSMContext, session):
 
 
 @router.message(Command("categories"))
+@router.message(F.text == "🗂 Categories")
 async def categories(message: Message, session):
     rows = await session.scalars(
         select(Category).where(Category.user_id == uid(message)).order_by(Category.kind, Category.id)
@@ -200,6 +201,41 @@ async def month(message: Message, session, settings):
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
     await send_summary(message, session, start, end, f"🗓 {now:%Y-%m} လစဉ်စာရင်း")
+
+
+@router.message(Command("category_add"))
+async def category_add_command(message: Message, session):
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) != 3:
+        await message.answer("အသုံးပြုပုံ: /category_add expense အစားအသောက်")
+        return
+    kind = parts[1].lower()
+    try:
+        category, created = await create_category(session, uid(message), kind, parts[2])
+    except ValueError as exc:
+        await message.answer(f"မမှန်ကန်ပါ။ {exc}")
+        return
+    await message.answer(
+        ("✅ Category အသစ်ထည့်ပြီးပါပြီ။" if created else "ဒီ Category ရှိပြီးသားပါ။")
+        + f"\\n{category.name} ({category.kind})",
+        reply_markup=main_menu(),
+    )
+
+
+@router.message(Command("category_delete"))
+async def category_delete_command(message: Message, session):
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) != 3 or parts[1].lower() not in ("expense", "income"):
+        await message.answer("အသုံးပြုပုံ: /category_delete expense အစားအသောက်")
+        return
+    removed = await remove_category(session, uid(message), parts[1].lower(), parts[2])
+    if removed:
+        await message.answer(
+            "🗑 Category ကို ဖယ်ရှားပြီးပါပြီ။ ယခင် Transaction မှတ်တမ်းများကို မဖျက်ပါ။",
+            reply_markup=main_menu(),
+        )
+    else:
+        await message.answer("သင့် Category စာရင်းထဲမှာ မတွေ့ပါ။")
 
 
 @router.message(Command("dashboard"))
