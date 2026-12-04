@@ -93,7 +93,7 @@ async def amount_step(message: Message, state: FSMContext):
 
 
 @router.message(AddTransaction.currency)
-async def currency_step(message: Message, state: FSMContext):
+async def currency_step(message: Message, state: FSMContext, session):
     currency = (message.text or "").strip().upper().replace("/", "")
     if currency not in ("MMK", "THB"):
         await message.answer("MMK သို့မဟုတ် THB ကိုသာ ရွေးပါ။")
