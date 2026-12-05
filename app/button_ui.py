@@ -644,6 +644,36 @@ async def export_range_run(m: Message, state: FSMContext, session, settings):
     await m.answer_document(BufferedInputFile(output.read(), filename="expense_date_range.xlsx"), caption=f"{len(rows)} records · {parts[0]} to {parts[1]}")
     await m.answer("ပင်မ Menu", reply_markup=menu())
 
+
+@router.message(Flow.export_range)
+async def export_range_run(m: Message, state: FSMContext, session, settings):
+    parts = (m.text or "").split()
+    if len(parts) != 2:
+        await m.answer("YYYY-MM-DD YYYY-MM-DD ပုံစံဖြင့် ရက်စွဲ ၂ ခု ထည့်ပါ။")
+        return
+    try:
+        start_date = datetime.strptime(parts[0], "%Y-%m-%d").date()
+        end_date = datetime.strptime(parts[1], "%Y-%m-%d").date()
+    except ValueError:
+        await m.answer("ရက်စွဲပုံစံ မှားနေပါတယ်။ YYYY-MM-DD ကိုသုံးပါ။")
+        return
+    if end_date < start_date:
+        await m.answer("End date သည် Start date ထက် နောက်မကျရပါ။")
+        return
+    start = datetime.combine(start_date, time.min, tzinfo=settings.timezone)
+    end = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=settings.timezone)
+    rows = list(await session.scalars(select(Transaction).where(
+        Transaction.user_id == uid(m), Transaction.created_at >= start, Transaction.created_at < end
+    ).order_by(Transaction.created_at)))
+    await state.clear()
+    if not rows:
+        await m.answer("သတ်မှတ်ရက်အတွင်း မှတ်တမ်းမရှိပါ။", reply_markup=menu())
+        return
+    output = excel_file(rows, settings.timezone)
+    await m.answer_document(BufferedInputFile(output.read(), filename="expense_date_range.xlsx"),
+                            caption=f"{len(rows)} records · {parts[0]} to {parts[1]}")
+    await m.answer("ပင်မ Menu", reply_markup=menu())
+
 @router.message(F.text == "⚙️ Settings")
 async def settings_menu(m: Message, session):
     pref = await session.get(UserPreference, uid(m))
@@ -807,14 +837,16 @@ async def admin_price_plan(c: CallbackQuery, state: FSMContext, settings):
 
 
 @router.callback_query(F.data.startswith("priceterm:"))
-async def admin_price_term(c: CallbackQuery, state: FSMContext):
+async def admin_price_term(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.update_data(term=c.data.split(":")[1])
     await c.message.answer("Currency ရွေးပါ။", reply_markup=pick_currency("pricecurrency"))
     await c.answer()
 
 
 @router.callback_query(F.data.startswith("pricecurrency:"))
-async def admin_price_currency(c: CallbackQuery, state: FSMContext):
+async def admin_price_currency(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.update_data(currency=c.data.split(":")[1])
     await ask(c.message, state, "ဈေးနှုန်းထည့်ပါ။", Flow.price_amount)
     await c.answer()
