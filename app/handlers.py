@@ -394,7 +394,6 @@ async def savings_goal_command(message: Message, session):
 
 
 @router.message(Command("search"))
-@router.message(F.text == "🔎 Search")
 async def search_command(message: Message, session):
     raw = (message.text or "").strip()
     if raw == "🔎 Search":
