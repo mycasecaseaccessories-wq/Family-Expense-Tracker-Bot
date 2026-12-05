@@ -571,13 +571,13 @@ async def category_delete(c: CallbackQuery, session):
 async def reports_menu(m: Message):
     await m.answer("📊 Reports", reply_markup=inline([
         [("📈 Dashboard", "report:dashboard"), ("📊 Analytics", "report:analytics")],
-        [("📤 Excel Export", "report:export")],
+        [("📤 Excel Export", "report:export"), ("📅 Date Range Export", "report:range")],
         [("⬅️ Main Menu", "nav:home")],
     ]))
 
 
 @router.callback_query(F.data.startswith("report:"))
-async def report_action(c: CallbackQuery, session, settings):
+async def report_action(c: CallbackQuery, session, settings, state: FSMContext):
     action = c.data.split(":")[1]
     if action == "dashboard":
         rows = await lifetime_summary(session, uid(c))
@@ -596,6 +596,10 @@ async def report_action(c: CallbackQuery, session, settings):
         parts = [f"📊 {now:%Y-%m} Analytics"]
         parts += [f"{kind} · {category}: {amount:,.2f} {currency}" for kind, currency, category, amount in rows]
         await c.message.answer("\n".join(parts) if rows else "ဒီလ Analytics မရှိသေးပါ။", reply_markup=home_kb())
+    elif action == "range":
+        await state.clear()
+        await state.set_state(Flow.export_range)
+        await c.message.answer("ရက်စွဲ ၂ ခုကို YYYY-MM-DD YYYY-MM-DD ပုံစံဖြင့် ထည့်ပါ။ ဥပမာ 2026-12-01 2026-12-05")
     elif action == "export":
         items = await get_user_transactions(session, uid(c), 10000)
         if not items: await c.message.answer("Export လုပ်ရန် မှတ်တမ်းမရှိသေးပါ။")
@@ -604,6 +608,33 @@ async def report_action(c: CallbackQuery, session, settings):
             await c.message.answer_document(BufferedInputFile(output.read(), filename="my_expenses.xlsx"), caption=f"{len(items)} records")
     await c.answer()
 
+
+
+@router.message(Flow.export_range)
+async def export_range_run(m: Message, state: FSMContext, session, settings):
+    parts = (m.text or "").split()
+    if len(parts) != 2:
+        await m.answer("YYYY-MM-DD YYYY-MM-DD ပုံစံဖြင့် ရက်စွဲ ၂ ခု ထည့်ပါ။")
+        return
+    try:
+        start_date = datetime.strptime(parts[0], "%Y-%m-%d").date()
+        end_date = datetime.strptime(parts[1], "%Y-%m-%d").date()
+    except ValueError:
+        await m.answer("ရက်စွဲပုံစံ မှားနေပါတယ်။ YYYY-MM-DD ကိုသုံးပါ။")
+        return
+    if end_date < start_date:
+        await m.answer("End date သည် Start date ထက် နောက်မကျရပါ။")
+        return
+    start = datetime.combine(start_date, time.min, tzinfo=settings.timezone)
+    end = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=settings.timezone)
+    rows = list(await session.scalars(select(Transaction).where(Transaction.user_id == uid(m), Transaction.created_at >= start, Transaction.created_at < end).order_by(Transaction.created_at)))
+    await state.clear()
+    if not rows:
+        await m.answer("သတ်မှတ်ရက်အတွင်း မှတ်တမ်းမရှိပါ။", reply_markup=menu())
+        return
+    output = excel_file(rows, settings.timezone)
+    await m.answer_document(BufferedInputFile(output.read(), filename="expense_date_range.xlsx"), caption=f"{len(rows)} records · {parts[0]} to {parts[1]}")
+    await m.answer("ပင်မ Menu", reply_markup=menu())
 
 @router.message(F.text == "⚙️ Settings")
 async def settings_menu(m: Message, session):
