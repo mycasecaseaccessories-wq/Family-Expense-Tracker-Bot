@@ -24,7 +24,7 @@ async def ensure_extended_user(handler, event, data):
   elif raw.startswith("/debt"): feature = "debt"
   elif raw.startswith("/export_range"): feature = "analytics"
   elif raw.startswith("/report_schedule"): feature = "scheduled_reports"
-  if feature:
+  if feature and event.from_user.id not in data["settings"].admin_user_ids:
    entitlement = await data["session"].get(Entitlement, event.from_user.id)
    if not has_feature(entitlement, feature):
     await event.answer("ဤလုပ်ဆောင်ချက်ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
