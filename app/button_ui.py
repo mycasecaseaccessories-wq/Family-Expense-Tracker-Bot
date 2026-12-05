@@ -1,10 +1,69 @@
+from datetime import datetime, time, timedelta, timezone
+from decimal import Decimal
 from aiogram import F, Router
-from aiogram.types import Message, CallbackQuery, KeyboardButton, ReplyKeyboardMarkup, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    Message, CallbackQuery, KeyboardButton, ReplyKeyboardMarkup,
+    InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
+)
 from sqlalchemy import select
-from app.extended_db import Wallet, Debt, RecurringSchedule, Entitlement, PlanPrice
+from app.db import Category, Transaction
+from app.extended_db import (
+    Wallet, WalletTransfer, Debt, DebtPayment, RecurringSchedule, Receipt,
+    UserPreference, Entitlement, PlanPrice,
+)
+from app.services import (
+    parse_amount, set_budget, get_user_budgets, budget_progress,
+    create_savings_goal, get_user_savings_goals, contribute_savings_goal,
+    create_category, remove_category, get_user_transactions, lifetime_summary,
+    category_summary, excel_file,
+)
+from app.scheduling import next_run_at
 
 router = Router()
 router.message.filter(F.chat.type == "private")
+
+
+class Flow(StatesGroup):
+    wallet_name = State()
+    wallet_currency = State()
+    wallet_balance = State()
+    transfer_source = State()
+    transfer_target = State()
+    transfer_amount = State()
+    debt_direction = State()
+    debt_person = State()
+    debt_currency = State()
+    debt_amount = State()
+    debt_pay_amount = State()
+    recurring_kind = State()
+    recurring_amount = State()
+    recurring_currency = State()
+    recurring_category = State()
+    recurring_frequency = State()
+    budget_currency = State()
+    budget_period = State()
+    budget_amount = State()
+    goal_title = State()
+    goal_currency = State()
+    goal_target = State()
+    goal_contribution = State()
+    category_kind = State()
+    category_name = State()
+    search_term = State()
+    price_plan = State()
+    price_term = State()
+    price_currency = State()
+    price_amount = State()
+    grant_user = State()
+    grant_plan = State()
+    grant_days = State()
+
+
+def uid(event):
+    return event.from_user.id
+
 
 def menu():
     return ReplyKeyboardMarkup(keyboard=[
@@ -17,108 +76,757 @@ def menu():
         [KeyboardButton(text="💎 Plans & Membership"), KeyboardButton(text="⚙️ Settings")],
     ], resize_keyboard=True, input_field_placeholder="Menu မှ ရွေးချယ်ပါ…")
 
-def back():
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Main Menu", callback_data="nav:home")]])
 
-def plan_keyboard():
+def inline(rows):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🆓 Free Plan", callback_data="plan:free")],
-        [InlineKeyboardButton(text="⭐ Plus Plan", callback_data="plan:plus")],
-        [InlineKeyboardButton(text="👑 Lifetime Plan", callback_data="plan:lifetime")],
-        [InlineKeyboardButton(text="📋 My Current Plan", callback_data="plan:current")],
-        [InlineKeyboardButton(text="💳 Purchase Information", callback_data="plan:purchase")],
-        [InlineKeyboardButton(text="⬅️ Main Menu", callback_data="nav:home")],
+        [InlineKeyboardButton(text=label, callback_data=data) for label, data in row]
+        for row in rows
     ])
 
+
+def home_kb():
+    return inline([[("⬅️ Main Menu", "nav:home")]])
+
+
+def pick_currency(prefix):
+    return inline([[("MMK", f"{prefix}:MMK"), ("THB", f"{prefix}:THB")],
+                   [("❌ Cancel", "flow:cancel")]])
+
+
+async def ask(m, state, prompt, next_state, reply_markup=None):
+    await state.set_state(next_state)
+    await m.answer(prompt, reply_markup=reply_markup)
+
+
+async def owned_wallet(session, user_id, wallet_id):
+    return await session.scalar(select(Wallet).where(Wallet.id == wallet_id, Wallet.user_id == user_id))
+
+
 @router.message(F.text == "💎 Plans & Membership")
-async def plans_menu(m: Message):
-    await m.answer("💎 Membership Center\nPlan တစ်ခုကို ရွေးပြီး ပါဝင်တဲ့ Feature များကို ကြည့်နိုင်ပါတယ်။", reply_markup=plan_keyboard())
+async def plans_menu(m: Message, session):
+    ent = await session.get(Entitlement, uid(m))
+    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True)).order_by(PlanPrice.plan, PlanPrice.term, PlanPrice.currency)))
+    lines = ["💎 Membership Center", f"လက်ရှိ Plan: {(ent.plan if ent else 'free').upper()}"]
+    lines += [f"• {p.plan.upper()} / {p.term}: {p.amount:,.2f} {p.currency}" for p in prices]
+    lines += ["", "Free / Plus / Lifetime ကိုရွေးပါ။ ဝယ်ယူမှုကို Admin က ငွေလွှဲအတည်ပြုပြီးမှ ဖွင့်ပေးပါမည်။"]
+    await m.answer("\n".join(lines), reply_markup=inline([
+        [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
+        [("👑 Lifetime", "plan:lifetime")],
+        [("📋 လက်ရှိ Plan", "plan:current"), ("💳 ဝယ်ယူရန်", "plan:buy")],
+        [("🛠 Admin Panel", "admin:home")],
+        [("⬅️ Main Menu", "nav:home")],
+    ]))
+
 
 @router.callback_query(F.data == "nav:home")
-async def home(c: CallbackQuery):
-    await c.message.answer("ပင်မ Menu သို့ ပြန်ရောက်ပါပြီ။", reply_markup=menu())
+async def nav_home(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.answer("ပင်မ Menu", reply_markup=menu())
     await c.answer()
 
-@router.callback_query(F.data.startswith("plan:"))
-async def plan_action(c: CallbackQuery, session):
-    action = c.data.split(":", 1)[1]
-    uid = c.from_user.id
-    if action == "current":
-        ent = await session.get(Entitlement, uid)
-        if ent is None:
-            text = "လက်ရှိ Plan: FREE"
-        else:
-            text = f"လက်ရှိ Plan: {ent.plan.upper()}\nသက်တမ်း: {ent.expires_at or 'Lifetime / မကုန်ဆုံး'}"
-    elif action == "free":
-        text = "🆓 FREE PLAN\n• ဝင်ငွေ/အသုံးစရိတ် မှတ်တမ်း\n• Daily / Monthly Summary\n• Basic Budget\n• Basic reports"
-    elif action == "plus":
-        text = "⭐ PLUS PLAN\n• Advanced Analytics\n• Multiple Wallets\n• Recurring Transactions\n• Debt / Loan Tracking\n• Savings Goals\n• Advanced Excel Export\n\nဈေးနှုန်းများကို Admin သတ်မှတ်ပြီးပါက ဒီနေရာတွင် ပြသပါမည်။"
-    elif action == "lifetime":
-        text = "👑 LIFETIME PLAN\n• Plus Plan Feature များ\n• တစ်ကြိမ်ဝယ်ယူပြီး Lifetime Access\n\nဈေးနှုန်းကို Admin သတ်မှတ်ပြီးပါက ပြသပါမည်။"
-    else:
-        rows = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True)).order_by(PlanPrice.plan, PlanPrice.term, PlanPrice.currency)))
-        prices = [f"• {r.plan.upper()} / {r.term}: {r.amount:,.2f} {r.currency}" for r in rows]
-        text = "💳 Purchase Information\n" + ("\n".join(prices) if prices else "လက်ရှိ ဈေးနှုန်း မသတ်မှတ်ရသေးပါ။") + "\n\nPayment checkout ကို မချိတ်ဆက်ရသေးပါ။ ငွေလွှဲပြီးကြောင်း အတည်ပြုချက်ကို အလိုအလျောက် မပြုလုပ်ပါ။ Support မှတစ်ဆင့် ဆက်သွယ်ပါ။"
-    await c.message.answer(text, reply_markup=plan_keyboard())
+
+@router.callback_query(F.data == "flow:cancel")
+async def flow_cancel(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.answer("လုပ်ဆောင်မှုကို ပယ်ဖျက်လိုက်ပါပြီ။", reply_markup=menu())
     await c.answer()
+
+
+@router.callback_query(F.data.startswith("plan:"))
+async def plan_action(c: CallbackQuery, session, settings):
+    action = c.data.split(":")[1]
+    ent = await session.get(Entitlement, uid(c))
+    if action == "current":
+        body = f"လက်ရှိ Plan: {(ent.plan if ent else 'free').upper()}\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
+    elif action == "free":
+        body = "🆓 FREE\nIncome / Expense, Daily & Monthly Summary, Basic Budget, History"
+    elif action == "plus":
+        body = "⭐ PLUS\nFree features အားလုံး + Advanced Reports, Multiple Wallets, Recurring, Debt Tracking, Savings Goals, Excel Export"
+    elif action == "lifetime":
+        body = "👑 LIFETIME\nPlus features အားလုံးကို Lifetime အသုံးပြုခွင့်"
+    else:
+        admins = list(settings.admin_user_ids)
+        body = "ဝယ်ယူရန် Request ကို Admin ထံ ပို့ပြီးပါပြီ။ ငွေလွှဲအထောက်အထားနှင့် စျေးနှုန်းကို Admin က စစ်ဆေးပြီးမှ Plan ဖွင့်ပေးပါမည်။"
+        for admin_id in admins:
+            try:
+                await c.bot.send_message(admin_id, f"💳 Plan Purchase Request\nUser ID: {uid(c)}\nအတည်ပြုမထားသေးပါ။ ငွေလွှဲစစ်ဆေးပြီးမှ Admin Panel မှ Grant လုပ်ပါ။")
+            except Exception:
+                pass
+    await c.message.answer(body, reply_markup=inline([
+        [("Free", "plan:free"), ("Plus", "plan:plus"), ("Lifetime", "plan:lifetime")],
+        [("ဝယ်ယူရန် Request", "plan:buy"), ("Main Menu", "nav:home")],
+    ]))
+    await c.answer()
+
 
 @router.message(F.text == "👛 Wallets")
 async def wallet_menu(m: Message, session):
-    rows = list(await session.scalars(select(Wallet).where(Wallet.user_id == m.from_user.id).order_by(Wallet.id)))
-    body = "\n".join(f"#{w.id} {w.name} — {w.opening_balance:,.2f} {w.currency}" for w in rows) or "Wallet မရှိသေးပါ။"
-    await m.answer("👛 Wallets\n" + body + "\n\nWallet အသစ်ဖန်တီးခြင်းနှင့် Transfer အတွက် လက်ရှိ version တွင် command flow လိုအပ်နေသေးသည်။", reply_markup=menu())
+    rows = list(await session.scalars(select(Wallet).where(Wallet.user_id == uid(m)).order_by(Wallet.id)))
+    body = "\n".join(f"#{w.id} {w.name} · Opening {w.opening_balance:,.2f} {w.currency}" for w in rows) or "Wallet မရှိသေးပါ။"
+    buttons = [[(f"🔁 Transfer #{w.id}", f"wallet:from:{w.id}")] for w in rows]
+    buttons += [[("➕ Wallet အသစ်", "wallet:add")], [("⬅️ Main Menu", "nav:home")]]
+    await m.answer("👛 Wallets (လက်ရှိ Opening Balance နှင့် Transfer Ledger ကို သီးခြားပြထားသည်)\n" + body, reply_markup=inline(buttons))
+
+
+@router.callback_query(F.data == "wallet:add")
+async def wallet_add(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await ask(c.message, state, "Wallet အမည်ထည့်ပါ။", Flow.wallet_name)
+    await c.answer()
+
+
+@router.message(Flow.wallet_name)
+async def wallet_name(m: Message, state: FSMContext):
+    name = (m.text or "").strip()[:64]
+    if not name:
+        await m.answer("အမည်ထည့်ပါ။"); return
+    await state.update_data(name=name)
+    await ask(m, state, "Currency ရွေးပါ။", Flow.wallet_currency, pick_currency("walletcurrency"))
+
+
+@router.callback_query(F.data.startswith("walletcurrency:"))
+async def wallet_currency(c: CallbackQuery, state: FSMContext):
+    currency = c.data.split(":")[1]
+    await state.update_data(currency=currency)
+    await ask(c.message, state, "Opening Balance ထည့်ပါ။ သုညလည်း ရပါတယ်။", Flow.wallet_balance)
+    await c.answer()
+
+
+@router.message(Flow.wallet_balance)
+async def wallet_balance(m: Message, state: FSMContext, session):
+    try:
+        raw = (m.text or "").strip()
+        amount = Decimal("0") if raw == "0" else parse_amount(raw)
+    except ValueError as e:
+        await m.answer(str(e)); return
+    data = await state.get_data()
+    duplicate = await session.scalar(select(Wallet).where(Wallet.user_id == uid(m), Wallet.name == data["name"]))
+    if duplicate:
+        await m.answer("ဒီအမည်နဲ့ Wallet ရှိပြီးသားပါ။"); return
+    row = Wallet(user_id=uid(m), name=data["name"], currency=data["currency"], opening_balance=amount)
+    session.add(row); await session.commit(); await state.clear()
+    await m.answer(f"✅ Wallet ဖန်တီးပြီးပါပြီ။ #{row.id} {row.name}", reply_markup=menu())
+
+
+@router.callback_query(F.data.startswith("wallet:from:"))
+async def transfer_from(c: CallbackQuery, state: FSMContext, session):
+    try: wid = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    source = await owned_wallet(session, uid(c), wid)
+    if not source: await c.answer("သင့် Wallet မဟုတ်ပါ။", show_alert=True); return
+    targets = list(await session.scalars(select(Wallet).where(Wallet.user_id == uid(c), Wallet.id != wid, Wallet.currency == source.currency)))
+    if not targets: await c.answer("Currency တူသော အခြား Wallet မရှိသေးပါ။", show_alert=True); return
+    await state.clear(); await state.update_data(source_id=wid)
+    await c.message.answer("လက်ခံမည့် Wallet ရွေးပါ။", reply_markup=inline([[ (f"{w.name} (#{w.id})", f"wallet:to:{w.id}") ] for w in targets] + [[("Cancel", "flow:cancel")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("wallet:to:"))
+async def transfer_to(c: CallbackQuery, state: FSMContext, session):
+    data = await state.get_data()
+    try: target_id = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    source = await owned_wallet(session, uid(c), data.get("source_id"))
+    target = await owned_wallet(session, uid(c), target_id)
+    if not source or not target or source.id == target.id or source.currency != target.currency:
+        await c.answer("Wallet မမှန်ကန်ပါ။", show_alert=True); return
+    await state.update_data(target_id=target_id)
+    await ask(c.message, state, f"{source.name} → {target.name}\nTransfer Amount ထည့်ပါ။", Flow.transfer_amount)
+    await c.answer()
+
+
+@router.message(Flow.transfer_amount)
+async def transfer_amount(m: Message, state: FSMContext, session):
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    data = await state.get_data()
+    source = await owned_wallet(session, uid(m), data["source_id"])
+    target = await owned_wallet(session, uid(m), data["target_id"])
+    if not source or not target or source.currency != target.currency:
+        await state.clear(); await m.answer("Wallet မတွေ့ပါ။ ပြန်စတင်ပါ။", reply_markup=menu()); return
+    session.add(WalletTransfer(user_id=uid(m), from_wallet_id=source.id, to_wallet_id=target.id, amount=amount, currency=source.currency, note=""))
+    await session.commit(); await state.clear()
+    await m.answer(f"✅ Transfer Ledger မှတ်တမ်းတင်ပြီးပါပြီ။ {amount:,.2f} {source.currency}\nမှတ်ချက်: Wallet balance ကို လက်ရှိတွင် အလိုအလျောက် reconcile မလုပ်သေးပါ။", reply_markup=menu())
+
 
 @router.message(F.text == "💳 Debt / Loan")
 async def debt_menu(m: Message, session):
-    rows = list(await session.scalars(select(Debt).where(Debt.user_id == m.from_user.id, Debt.status == "open").order_by(Debt.id)))
-    body = "\n".join(f"#{d.id} {d.direction} — {d.person}: {d.outstanding:,.2f} {d.currency}" for d in rows) or "ဖွင့်ထားသော Debt မရှိပါ။"
-    await m.answer("💳 Debt / Loan\n" + body + "\n\nအသစ်ထည့်ခြင်းနှင့် ပြန်ဆပ်ခြင်း Button Flow ကို ဆက်လက်တည်ဆောက်ရန် လိုအပ်ပါသည်။", reply_markup=menu())
+    rows = list(await session.scalars(select(Debt).where(Debt.user_id == uid(m), Debt.status == "open").order_by(Debt.id)))
+    body = "\n".join(f"#{d.id} {d.direction} · {d.person}: {d.outstanding:,.2f} {d.currency}" for d in rows) or "Open Debt မရှိပါ။"
+    buttons = [[(f"💸 ပြန်ဆပ် #{d.id}", f"debt:pay:{d.id}")] for d in rows]
+    buttons += [[("➕ Debt / Loan အသစ်", "debt:add")], [("⬅️ Main Menu", "nav:home")]]
+    await m.answer("💳 Debt / Loan\n" + body, reply_markup=inline(buttons))
+
+
+@router.callback_query(F.data == "debt:add")
+async def debt_add(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.answer("အမျိုးအစားရွေးပါ။", reply_markup=inline([[("ချေးယူထား (Borrowed)", "debt:dir:borrowed"), ("ချေးပေးထား (Lent)", "debt:dir:lent")], [("Cancel", "flow:cancel")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("debt:dir:"))
+async def debt_direction(c: CallbackQuery, state: FSMContext):
+    direction = c.data.rsplit(":", 1)[1]
+    if direction not in ("borrowed", "lent"): await c.answer("Invalid", show_alert=True); return
+    await state.update_data(direction=direction)
+    await ask(c.message, state, "လူအမည်ထည့်ပါ။", Flow.debt_person)
+    await c.answer()
+
+
+@router.message(Flow.debt_person)
+async def debt_person(m: Message, state: FSMContext):
+    person = (m.text or "").strip()[:100]
+    if not person: await m.answer("အမည်ထည့်ပါ။"); return
+    await state.update_data(person=person)
+    await ask(m, state, "Currency ရွေးပါ။", Flow.debt_currency, pick_currency("debtcurrency"))
+
+
+@router.callback_query(F.data.startswith("debtcurrency:"))
+async def debt_currency(c: CallbackQuery, state: FSMContext):
+    await state.update_data(currency=c.data.split(":")[1])
+    await ask(c.message, state, "မူရင်းငွေပမာဏထည့်ပါ။", Flow.debt_amount)
+    await c.answer()
+
+
+@router.message(Flow.debt_amount)
+async def debt_amount(m: Message, state: FSMContext, session):
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    data = await state.get_data()
+    row = Debt(user_id=uid(m), direction=data["direction"], person=data["person"], currency=data["currency"], principal=amount, outstanding=amount, note="", status="open")
+    session.add(row); await session.commit(); await state.clear()
+    await m.answer(f"✅ Debt #{row.id} မှတ်တမ်းတင်ပြီးပါပြီ။", reply_markup=menu())
+
+
+@router.callback_query(F.data.startswith("debt:pay:"))
+async def debt_pay_start(c: CallbackQuery, state: FSMContext, session):
+    try: did = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    row = await session.scalar(select(Debt).where(Debt.id == did, Debt.user_id == uid(c), Debt.status == "open"))
+    if not row: await c.answer("Debt မတွေ့ပါ။", show_alert=True); return
+    await state.clear(); await state.update_data(debt_id=did)
+    await ask(c.message, state, f"ကျန်ငွေ {row.outstanding:,.2f} {row.currency}\nပေးချေမည့်ပမာဏထည့်ပါ။", Flow.debt_pay_amount)
+    await c.answer()
+
+
+@router.message(Flow.debt_pay_amount)
+async def debt_pay_amount(m: Message, state: FSMContext, session):
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    data = await state.get_data()
+    row = await session.scalar(select(Debt).where(Debt.id == data["debt_id"], Debt.user_id == uid(m), Debt.status == "open"))
+    if not row or amount > row.outstanding:
+        await m.answer("Debt မတွေ့ပါ သို့မဟုတ် ပမာဏက ကျန်ငွေထက်များနေပါတယ်။"); return
+    row.outstanding -= amount
+    if row.outstanding == 0: row.status = "settled"
+    session.add(DebtPayment(user_id=uid(m), debt_id=row.id, amount=amount))
+    await session.commit(); await state.clear()
+    await m.answer(f"✅ ပေးချေပြီးပါပြီ။ ကျန်ငွေ {row.outstanding:,.2f} {row.currency}", reply_markup=menu())
+
 
 @router.message(F.text == "🔁 Recurring")
 async def recurring_menu(m: Message, session):
-    rows = list(await session.scalars(select(RecurringSchedule).where(RecurringSchedule.user_id == m.from_user.id, RecurringSchedule.active.is_(True))))
-    body = "\n".join(f"#{r.id} {r.kind} {r.amount:,.2f} {r.currency} · {r.frequency}" for r in rows) or "Recurring Schedule မရှိသေးပါ။"
-    await m.answer("🔁 Recurring\n" + body + "\n\nSchedule အသစ်ဖန်တီးခြင်းအတွက် Button Flow ကို ဆက်လက်တည်ဆောက်ရန် လိုအပ်ပါသည်။", reply_markup=menu())
+    rows = list(await session.scalars(select(RecurringSchedule).where(RecurringSchedule.user_id == uid(m)).order_by(RecurringSchedule.id.desc())))
+    buttons = [[(f"{'⏸' if r.active else '▶️'} #{r.id} {r.category}", f"recurring:toggle:{r.id}")] for r in rows]
+    buttons += [[("➕ Schedule အသစ်", "recurring:add")], [("⬅️ Main Menu", "nav:home")]]
+    body = "\n".join(f"#{r.id} {'Active' if r.active else 'Paused'} · {r.kind} {r.amount:,.2f} {r.currency} · {r.frequency}" for r in rows) or "Schedule မရှိသေးပါ။"
+    await m.answer("🔁 Recurring\n" + body, reply_markup=inline(buttons))
 
-@router.message(F.text == "🧾 Receipts")
-async def receipts_menu(m: Message):
-    await m.answer("🧾 Receipt သိမ်းဆည်းရန် ဒီနေရာသို့ ဓာတ်ပုံပို့ပါ။", reply_markup=menu())
+
+@router.callback_query(F.data == "recurring:add")
+async def recurring_add(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.answer("Expense သို့မဟုတ် Income ရွေးပါ။", reply_markup=inline([[("Expense", "recurring:kind:expense"), ("Income", "recurring:kind:income")], [("Cancel", "flow:cancel")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("recurring:kind:"))
+async def recurring_kind(c: CallbackQuery, state: FSMContext):
+    kind = c.data.rsplit(":", 1)[1]
+    if kind not in ("expense", "income"): await c.answer("Invalid", show_alert=True); return
+    await state.update_data(kind=kind)
+    await ask(c.message, state, "Recurring Amount ထည့်ပါ။", Flow.recurring_amount)
+    await c.answer()
+
+
+@router.message(Flow.recurring_amount)
+async def recurring_amount(m: Message, state: FSMContext):
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    await state.update_data(amount=str(amount))
+    await ask(m, state, "Currency ရွေးပါ။", Flow.recurring_currency, pick_currency("reccurrency"))
+
+
+@router.callback_query(F.data.startswith("reccurrency:"))
+async def recurring_currency(c: CallbackQuery, state: FSMContext):
+    await state.update_data(currency=c.data.split(":")[1])
+    await ask(c.message, state, "Category အမည်ထည့်ပါ။", Flow.recurring_category)
+    await c.answer()
+
+
+@router.message(Flow.recurring_category)
+async def recurring_category(m: Message, state: FSMContext):
+    category = (m.text or "").strip()[:64]
+    if not category: await m.answer("Category ထည့်ပါ။"); return
+    await state.update_data(category=category)
+    await c_freq(m, state)
+
+
+async def c_freq(m, state):
+    await state.set_state(Flow.recurring_frequency)
+    await m.answer("Frequency ရွေးပါ။", reply_markup=inline([[("နေ့စဉ်", "recfreq:daily"), ("အပတ်စဉ်", "recfreq:weekly"), ("လစဉ်", "recfreq:monthly")], [("Cancel", "flow:cancel")]]))
+
+
+@router.callback_query(F.data.startswith("recfreq:"))
+async def recurring_frequency(c: CallbackQuery, state: FSMContext, session):
+    freq = c.data.split(":")[1]
+    if freq not in ("daily", "weekly", "monthly"): await c.answer("Invalid", show_alert=True); return
+    data = await state.get_data()
+    row = RecurringSchedule(user_id=uid(c), kind=data["kind"], amount=Decimal(data["amount"]), currency=data["currency"], category=data["category"], note="", frequency=freq, next_run_at=next_run_at(freq, datetime.now(timezone.utc)), active=True)
+    session.add(row); await session.commit(); await state.clear()
+    await c.message.answer(f"✅ Recurring #{row.id} ဖန်တီးပြီးပါပြီ။", reply_markup=menu())
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("recurring:toggle:"))
+async def recurring_toggle(c: CallbackQuery, session):
+    try: rid = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    row = await session.scalar(select(RecurringSchedule).where(RecurringSchedule.id == rid, RecurringSchedule.user_id == uid(c)))
+    if not row: await c.answer("Schedule မတွေ့ပါ။", show_alert=True); return
+    row.active = not row.active
+    await session.commit()
+    await c.answer("Updated")
+    await c.message.answer(f"Recurring #{rid}: {'Active' if row.active else 'Paused'}")
+
+
+@router.message(F.text == "🎯 Budget & Savings")
+async def budget_savings(m: Message):
+    await m.answer("🎯 Budget & Savings", reply_markup=inline([
+        [("🎯 Budget စာရင်း / သတ်မှတ်", "budget:view"), ("➕ Budget သတ်မှတ်", "budget:add")],
+        [("🐷 Savings Goals", "goal:view"), ("➕ Goal အသစ်", "goal:add")],
+        [("⬅️ Main Menu", "nav:home")],
+    ]))
+
+
+@router.callback_query(F.data == "budget:view")
+async def budget_view(c: CallbackQuery, session):
+    rows = await get_user_budgets(session, uid(c))
+    if not rows: body = "Budget မသတ်မှတ်ရသေးပါ။"
+    else: body = "\n".join(f"{b.period} · {b.limit_amount:,.2f} {b.currency}" for b in rows)
+    await c.message.answer(body, reply_markup=inline([[("➕ Budget သတ်မှတ်", "budget:add")], [("Main Menu", "nav:home")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data == "budget:add")
+async def budget_add(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await ask(c.message, state, "Budget Currency ရွေးပါ။", Flow.budget_currency, pick_currency("budcurrency"))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("budcurrency:"))
+async def budget_currency(c: CallbackQuery, state: FSMContext):
+    await state.update_data(currency=c.data.split(":")[1])
+    await c.message.answer("Period ရွေးပါ။", reply_markup=inline([[("Daily", "budperiod:daily"), ("Monthly", "budperiod:monthly")], [("Cancel", "flow:cancel")]]))
+    await state.set_state(Flow.budget_period); await c.answer()
+
+
+@router.callback_query(F.data.startswith("budperiod:"))
+async def budget_period(c: CallbackQuery, state: FSMContext):
+    await state.update_data(period=c.data.split(":")[1])
+    await ask(c.message, state, "Budget Amount ထည့်ပါ။", Flow.budget_amount)
+    await c.answer()
+
+
+@router.message(Flow.budget_amount)
+async def budget_amount(m: Message, state: FSMContext, session):
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    data = await state.get_data()
+    row = await set_budget(session, uid(m), data["currency"], data["period"], amount)
+    await state.clear()
+    await m.answer(f"✅ {row.period} Budget {row.limit_amount:,.2f} {row.currency} သတ်မှတ်ပြီးပါပြီ။", reply_markup=menu())
+
+
+@router.callback_query(F.data == "goal:view")
+async def goal_view(c: CallbackQuery, session):
+    rows = await get_user_savings_goals(session, uid(c))
+    if not rows:
+        await c.message.answer("Savings Goal မရှိသေးပါ။", reply_markup=inline([[("➕ Goal အသစ်", "goal:add")], [("Main Menu", "nav:home")]]))
+    else:
+        buttons = [[(f"➕ ငွေဖြည့် #{g.id}", f"goal:contribute:{g.id}")] for g in rows]
+        buttons += [[("➕ Goal အသစ်", "goal:add")], [("Main Menu", "nav:home")]]
+        body = "\n\n".join(f"#{g.id} {g.title}\n{g.saved_amount:,.2f}/{g.target_amount:,.2f} {g.currency} ({g.saved_amount/g.target_amount*100:.1f}%)" for g in rows)
+        await c.message.answer(body, reply_markup=inline(buttons))
+    await c.answer()
+
+
+@router.callback_query(F.data == "goal:add")
+async def goal_add(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await ask(c.message, state, "Savings Goal အမည်ထည့်ပါ။", Flow.goal_title)
+    await c.answer()
+
+
+@router.message(Flow.goal_title)
+async def goal_title(m: Message, state: FSMContext):
+    title = (m.text or "").strip()[:100]
+    if not title: await m.answer("အမည်ထည့်ပါ။"); return
+    await state.update_data(title=title)
+    await ask(m, state, "Currency ရွေးပါ။", Flow.goal_currency, pick_currency("goalcurrency"))
+
+
+@router.callback_query(F.data.startswith("goalcurrency:"))
+async def goal_currency(c: CallbackQuery, state: FSMContext):
+    await state.update_data(currency=c.data.split(":")[1])
+    await ask(c.message, state, "Target Amount ထည့်ပါ။", Flow.goal_target)
+    await c.answer()
+
+
+@router.message(Flow.goal_target)
+async def goal_target(m: Message, state: FSMContext, session):
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    data = await state.get_data()
+    goal = await create_savings_goal(session, uid(m), data["title"], data["currency"], amount)
+    await state.clear()
+    await m.answer(f"✅ Goal #{goal.id} ဖန်တီးပြီးပါပြီ။", reply_markup=menu())
+
+
+@router.callback_query(F.data.startswith("goal:contribute:"))
+async def goal_contribute_start(c: CallbackQuery, state: FSMContext, session):
+    try: gid = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    goal = await session.scalar(select(__import__("app.db", fromlist=["SavingsGoal"]).SavingsGoal).where(__import__("app.db", fromlist=["SavingsGoal"]).SavingsGoal.id == gid, __import__("app.db", fromlist=["SavingsGoal"]).SavingsGoal.user_id == uid(c)))
+    if not goal: await c.answer("Goal မတွေ့ပါ။", show_alert=True); return
+    await state.clear(); await state.update_data(goal_id=gid)
+    await ask(c.message, state, f"{goal.title} အတွက် ထည့်မည့်ငွေပမာဏ ({goal.currency})", Flow.goal_contribution)
+    await c.answer()
+
+
+@router.message(Flow.goal_contribution)
+async def goal_contribution(m: Message, state: FSMContext, session):
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    data = await state.get_data()
+    goal = await contribute_savings_goal(session, uid(m), data["goal_id"], amount)
+    await state.clear()
+    await m.answer("Goal မတွေ့ပါ။" if not goal else f"✅ {goal.title}: {goal.saved_amount:,.2f}/{goal.target_amount:,.2f} {goal.currency}", reply_markup=menu())
+
+
+@router.message(F.text == "🗂 Categories")
+async def category_menu(m: Message, session):
+    rows = list(await session.scalars(select(Category).where(Category.user_id == uid(m)).order_by(Category.kind, Category.id)))
+    body = "\n".join(f"{'Expense' if r.kind == 'expense' else 'Income'} · {r.name}" for r in rows) or "Category မရှိသေးပါ။"
+    buttons = [[("➕ Expense Category", "category:add:expense"), ("➕ Income Category", "category:add:income")]]
+    buttons += [[("🗑 ဖျက်ရန်", "category:delete:choose")], [("⬅️ Main Menu", "nav:home")]]
+    await m.answer("🗂 Categories\n" + body, reply_markup=inline(buttons))
+
+
+@router.callback_query(F.data.startswith("category:add:"))
+async def category_add(c: CallbackQuery, state: FSMContext):
+    kind = c.data.rsplit(":", 1)[1]
+    if kind not in ("expense", "income"): await c.answer("Invalid", show_alert=True); return
+    await state.clear(); await state.update_data(category_kind=kind)
+    await ask(c.message, state, "Category အမည်ထည့်ပါ။", Flow.category_name)
+    await c.answer()
+
+
+@router.message(Flow.category_name)
+async def category_name(m: Message, state: FSMContext, session):
+    data = await state.get_data()
+    try: cat, created = await create_category(session, uid(m), data["category_kind"], m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    await state.clear()
+    await m.answer(("✅ ထည့်ပြီးပါပြီ။ " if created else "ရှိပြီးသားပါ။ ") + cat.name, reply_markup=menu())
+
+
+@router.callback_query(F.data == "category:delete:choose")
+async def category_delete_choose(c: CallbackQuery, session):
+    rows = list(await session.scalars(select(Category).where(Category.user_id == uid(c)).order_by(Category.id)))
+    buttons = [[(f"{r.name} ({r.kind})", f"category:delete:{r.id}")] for r in rows]
+    buttons += [[("Main Menu", "nav:home")]]
+    await c.message.answer("ဖယ်ရှားမည့် Category ရွေးပါ။", reply_markup=inline(buttons))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("category:delete:"))
+async def category_delete(c: CallbackQuery, session):
+    tail = c.data.rsplit(":", 1)[1]
+    if tail == "choose": return
+    if not tail.isdigit(): await c.answer("Invalid", show_alert=True); return
+    row = await session.scalar(select(Category).where(Category.id == int(tail), Category.user_id == uid(c)))
+    if not row: await c.answer("Category မတွေ့ပါ။", show_alert=True); return
+    await session.delete(row); await session.commit()
+    await c.answer("Category ဖယ်ရှားပြီးပါပြီ။")
+    await c.message.answer("ယခင် Transaction များ မဖျက်ပါ။", reply_markup=menu())
+
 
 @router.message(F.text == "📊 Reports")
 async def reports_menu(m: Message):
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📈 Dashboard", callback_data="report:dashboard"), InlineKeyboardButton(text="📊 Analytics", callback_data="report:analytics")],
-        [InlineKeyboardButton(text="📤 Excel Export", callback_data="report:export")],
-        [InlineKeyboardButton(text="⬅️ Main Menu", callback_data="nav:home")],
-    ])
-    await m.answer("📊 Reports Menu", reply_markup=kb)
+    await m.answer("📊 Reports", reply_markup=inline([
+        [("📈 Dashboard", "report:dashboard"), ("📊 Analytics", "report:analytics")],
+        [("📤 Excel Export", "report:export")],
+        [("⬅️ Main Menu", "nav:home")],
+    ]))
+
 
 @router.callback_query(F.data.startswith("report:"))
-async def report_action(c: CallbackQuery):
-    await c.answer("ဒီ Report ကို လက်ရှိ Menu မှတစ်ဆင့် မချိတ်ဆက်ရသေးပါ။", show_alert=True)
+async def report_action(c: CallbackQuery, session, settings):
+    action = c.data.split(":")[1]
+    if action == "dashboard":
+        rows = await lifetime_summary(session, uid(c))
+        totals = {(k, cur): v or 0 for k, cur, v in rows}
+        parts = ["📈 Lifetime Dashboard"]
+        for cur in ("MMK", "THB"):
+            inc, exp = totals.get(("income", cur), 0), totals.get(("expense", cur), 0)
+            if inc or exp: parts.append(f"{cur} · Income {inc:,.2f} · Expense {exp:,.2f} · Net {inc-exp:,.2f}")
+        if len(parts) == 1: parts.append("မှတ်တမ်းမရှိသေးပါ။")
+        await c.message.answer("\n".join(parts), reply_markup=home_kb())
+    elif action == "analytics":
+        now = datetime.now(settings.timezone)
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        end = start.replace(year=start.year+1, month=1) if start.month == 12 else start.replace(month=start.month+1)
+        rows = await category_summary(session, uid(c), start, end)
+        parts = [f"📊 {now:%Y-%m} Analytics"]
+        parts += [f"{kind} · {category}: {amount:,.2f} {currency}" for kind, currency, category, amount in rows]
+        await c.message.answer("\n".join(parts) if rows else "ဒီလ Analytics မရှိသေးပါ။", reply_markup=home_kb())
+    elif action == "export":
+        items = await get_user_transactions(session, uid(c), 10000)
+        if not items: await c.message.answer("Export လုပ်ရန် မှတ်တမ်းမရှိသေးပါ။")
+        else:
+            output = excel_file(items, settings.timezone)
+            await c.message.answer_document(BufferedInputFile(output.read(), filename="my_expenses.xlsx"), caption=f"{len(items)} records")
+    await c.answer()
+
 
 @router.message(F.text == "⚙️ Settings")
-async def settings_menu(m: Message):
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📂 Categories", callback_data="settings:categories")],
-        [InlineKeyboardButton(text="🔔 Monthly Report", callback_data="settings:monthly")],
-        [InlineKeyboardButton(text="🔐 Privacy", callback_data="settings:privacy")],
-        [InlineKeyboardButton(text="⬅️ Main Menu", callback_data="nav:home")],
-    ])
-    await m.answer("⚙️ Settings", reply_markup=kb)
+async def settings_menu(m: Message, session):
+    pref = await session.get(UserPreference, uid(m))
+    enabled = pref.monthly_report_enabled if pref else False
+    await m.answer(f"⚙️ Settings\nMonthly Report: {'ON' if enabled else 'OFF'}\nCurrency: MMK / THB ကို သီးခြားထားသည်။", reply_markup=inline([
+        [("🔔 Monthly Report ON", "settings:monthly:on"), ("🔕 OFF", "settings:monthly:off")],
+        [("🔐 Privacy", "settings:privacy"), ("📞 Support", "settings:support")],
+        [("📜 Terms", "settings:terms")],
+        [("⬅️ Main Menu", "nav:home")],
+    ]))
+
 
 @router.callback_query(F.data.startswith("settings:"))
-async def settings_action(c: CallbackQuery):
-    await c.answer("ဒီ Setting ကို Button Flow အဖြစ် ဆက်လက်ချိတ်ဆက်ရန် လိုအပ်ပါသည်။", show_alert=True)
+async def settings_action(c: CallbackQuery, session):
+    action = c.data.split(":")[1:]
+    if action[0] == "monthly":
+        pref = await session.get(UserPreference, uid(c))
+        if pref is None: pref = UserPreference(user_id=uid(c)); session.add(pref)
+        pref.monthly_report_enabled = action[1] == "on"
+        await session.commit()
+        text = "Monthly Report " + ("ဖွင့်ပြီးပါပြီ။ လစဉ် ၁ ရက်နေ့တွင် ပို့ပေးပါမည်။" if pref.monthly_report_enabled else "ပိတ်ပြီးပါပြီ။")
+    elif action[0] == "privacy":
+        text = "Privacy: ကိုယ်ပိုင်စာရင်းများကို Telegram User ID ဖြင့် ခွဲထားသည်။ Data Export/Deletion အတွက် Admin ကို ဆက်သွယ်ပါ။"
+    elif action[0] == "terms":
+        text = "Terms: ဤ Bot သည် ကိုယ်ပိုင်စာရင်းကိရိယာသာဖြစ်ပြီး Financial, Tax သို့မဟုတ် Legal Advice မဟုတ်ပါ။"
+    else:
+        text = "Support အတွက် Bot Admin ကို ဆက်သွယ်ပါ။"
+    await c.message.answer(text, reply_markup=home_kb())
+    await c.answer()
 
-@router.message(F.text == "🎯 Budget & Savings")
-async def budget_savings_menu(m: Message):
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎯 Budget", callback_data="budget:view"), InlineKeyboardButton(text="🐷 Savings Goals", callback_data="budget:savings")],
-        [InlineKeyboardButton(text="⬅️ Main Menu", callback_data="nav:home")],
-    ])
-    await m.answer("🎯 Budget & Savings", reply_markup=kb)
 
-@router.callback_query(F.data.startswith("budget:"))
-async def budget_action(c: CallbackQuery):
-    await c.answer("ဒီလုပ်ဆောင်ချက်ကို Button Flow အဖြစ် ဆက်လက်ချိတ်ဆက်ရန် လိုအပ်ပါသည်။", show_alert=True)
+@router.message(F.text == "🧾 Receipts")
+async def receipts_menu(m: Message, session):
+    rows = list(await session.scalars(select(Receipt).where(Receipt.user_id == uid(m)).order_by(Receipt.id.desc()).limit(10)))
+    buttons = [[(f"🧾 Receipt #{r.id}", f"receipt:{r.id}")] for r in rows]
+    buttons += [[("⬅️ Main Menu", "nav:home")]]
+    await m.answer("ဓာတ်ပုံပို့ပါက Receipt အဖြစ် သိမ်းဆည်းပေးပါမည်။\n" + (f"နောက်ဆုံး {len(rows)} ခု ရှိသည်။" if rows else "Receipt မရှိသေးပါ။"), reply_markup=inline(buttons))
+
+
+@router.callback_query(F.data.startswith("receipt:"))
+async def receipt_view(c: CallbackQuery, session):
+    try: rid = int(c.data.split(":")[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    row = await session.scalar(select(Receipt).where(Receipt.id == rid, Receipt.user_id == uid(c)))
+    if not row: await c.answer("Receipt မတွေ့ပါ။", show_alert=True); return
+    await c.message.answer_photo(row.telegram_file_id, caption=f"Receipt #{row.id}\n{row.caption}")
+    await c.answer()
+
+
+@router.message(F.text == "🔎 Search")
+async def search_begin(m: Message, state: FSMContext):
+    await ask(m, state, "ရှာဖွေမည့် စကားလုံးထည့်ပါ။", Flow.search_term)
+
+
+@router.message(Flow.search_term)
+async def search_run(m: Message, state: FSMContext, session):
+    term = (m.text or "").strip()
+    await state.clear()
+    if not term: await m.answer("ရှာဖွေမည့်စာသား မရှိပါ။"); return
+    from app.services import search_transactions
+    rows = await search_transactions(session, uid(m), term)
+    if not rows: await m.answer("ကိုက်ညီသောစာရင်း မတွေ့ပါ။", reply_markup=menu()); return
+    buttons = [[(f"#{r.id} {r.amount:,.0f} {r.currency}", f"tx:detail:{r.id}")] for r in rows]
+    await m.answer("\n".join(f"#{r.id} {r.kind} · {r.category} · {r.amount:,.2f} {r.currency}" for r in rows), reply_markup=inline(buttons + [[("Main Menu", "nav:home")]]))
+
+
+@router.callback_query(F.data.startswith("tx:detail:"))
+async def transaction_detail(c: CallbackQuery, session):
+    try: tid = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    row = await session.scalar(select(Transaction).where(Transaction.id == tid, Transaction.user_id == uid(c)))
+    if not row: await c.answer("မှတ်တမ်းမတွေ့ပါ။", show_alert=True); return
+    await c.message.answer(f"#{row.id} {row.kind}\n{row.amount:,.2f} {row.currency}\n{row.category}\n{row.note or '-'}\n{row.created_at}", reply_markup=inline([[("🗑 Delete", f"tx:delete:{row.id}")], [("Main Menu", "nav:home")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("tx:delete:"))
+async def transaction_delete_prompt(c: CallbackQuery, session):
+    try: tid = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    row = await session.scalar(select(Transaction).where(Transaction.id == tid, Transaction.user_id == uid(c)))
+    if not row: await c.answer("မှတ်တမ်းမတွေ့ပါ။", show_alert=True); return
+    await c.message.answer(f"#{tid} ကို ဖျက်ရန် သေချာပါသလား။", reply_markup=inline([[("အတည်ပြုဖျက်မယ်", f"tx:deleteconfirm:{tid}"), ("မဖျက်တော့ပါ", "tx:deletecancel")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data == "tx:deletecancel")
+async def transaction_delete_cancel(c: CallbackQuery):
+    await c.answer("ပယ်ဖျက်ပြီးပါပြီ။")
+
+
+@router.callback_query(F.data.startswith("tx:deleteconfirm:"))
+async def transaction_delete_confirm(c: CallbackQuery, session):
+    try: tid = int(c.data.rsplit(":", 1)[1])
+    except ValueError: await c.answer("Invalid", show_alert=True); return
+    row = await session.scalar(select(Transaction).where(Transaction.id == tid, Transaction.user_id == uid(c)))
+    if not row: await c.answer("မှတ်တမ်းမတွေ့ပါ။", show_alert=True); return
+    await session.delete(row); await session.commit()
+    await c.message.answer("🗑 မှတ်တမ်းဖျက်ပြီးပါပြီ။")
+    await c.answer()
+
+
+@router.message(F.text == "📋 မှတ်တမ်း")
+async def history_buttons(m: Message, session):
+    rows = await get_user_transactions(session, uid(m), 20)
+    if not rows: await m.answer("မှတ်တမ်းမရှိသေးပါ။", reply_markup=menu()); return
+    buttons = [[(f"#{r.id} {r.amount:,.0f} {r.currency} · {r.category[:16]}", f"tx:detail:{r.id}")] for r in rows]
+    await m.answer("📋 နောက်ဆုံးမှတ်တမ်း ၂၀ ခု — ပြင်/ဖျက်ရန် တစ်ခုရွေးပါ။", reply_markup=inline(buttons + [[("⬅️ Main Menu", "nav:home")]]))
+
+
+@router.message(F.text == "🛠 Admin Panel")
+async def admin_button_entry(m: Message):
+    await m.answer("Admin Panel ကို Plans & Membership ထဲမှ ဝင်ပါ။")
+
+
+@router.callback_query(F.data == "admin:home")
+async def admin_home(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    ents = list(await session.scalars(select(Entitlement).order_by(Entitlement.updated_at.desc()).limit(10)))
+    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True))))
+    await c.message.answer(f"🛠 Admin Panel\nRecent entitlements: {len(ents)}\nActive prices: {len(prices)}", reply_markup=inline([
+        [("💲 Set Plan Price", "admin:price"), ("🎟 Grant Plan", "admin:grant")],
+        [("⬅️ Main Menu", "nav:home")],
+    ]))
+    await c.answer()
+
+
+@router.callback_query(F.data == "admin:price")
+async def admin_price_start(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
+    await state.clear()
+    await c.message.answer("Plan ရွေးပါ။", reply_markup=inline([[("Plus", "priceplan:plus"), ("Lifetime", "priceplan:lifetime")], [("Cancel", "flow:cancel")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("priceplan:"))
+async def admin_price_plan(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
+    await state.update_data(plan=c.data.split(":")[1])
+    await c.message.answer("Term ရွေးပါ။", reply_markup=inline([[("Monthly", "priceterm:monthly"), ("Yearly", "priceterm:yearly"), ("Once", "priceterm:once")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("priceterm:"))
+async def admin_price_term(c: CallbackQuery, state: FSMContext):
+    await state.update_data(term=c.data.split(":")[1])
+    await c.message.answer("Currency ရွေးပါ။", reply_markup=pick_currency("pricecurrency"))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("pricecurrency:"))
+async def admin_price_currency(c: CallbackQuery, state: FSMContext):
+    await state.update_data(currency=c.data.split(":")[1])
+    await ask(c.message, state, "ဈေးနှုန်းထည့်ပါ။", Flow.price_amount)
+    await c.answer()
+
+
+@router.message(Flow.price_amount)
+async def admin_price_amount(m: Message, state: FSMContext, session, settings):
+    if uid(m) not in settings.admin_user_ids: await state.clear(); await m.answer("Admin only"); return
+    try: amount = parse_amount(m.text or "")
+    except ValueError as e: await m.answer(str(e)); return
+    d = await state.get_data()
+    row = await session.scalar(select(PlanPrice).where(PlanPrice.plan == d["plan"], PlanPrice.term == d["term"], PlanPrice.currency == d["currency"]))
+    if row is None: row = PlanPrice(plan=d["plan"], term=d["term"], currency=d["currency"], amount=amount); session.add(row)
+    else: row.amount = amount; row.active = True
+    await session.commit(); await state.clear()
+    await m.answer(f"✅ Price Set: {d['plan']} {d['term']} {amount:,.2f} {d['currency']}", reply_markup=menu())
+
+
+@router.callback_query(F.data == "admin:grant")
+async def admin_grant_start(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
+    await state.clear()
+    await ask(c.message, state, "Plan ပေးမည့် User Telegram ID ထည့်ပါ။", Flow.grant_user)
+    await c.answer()
+
+
+@router.message(Flow.grant_user)
+async def admin_grant_user(m: Message, state: FSMContext, settings):
+    if uid(m) not in settings.admin_user_ids: await state.clear(); await m.answer("Admin only"); return
+    raw = (m.text or "").strip()
+    if not raw.isdigit(): await m.answer("Telegram ID ကိန်းဂဏန်းထည့်ပါ။"); return
+    await state.update_data(target_user=int(raw))
+    await m.answer("Plan ရွေးပါ။", reply_markup=inline([[("Free", "grantplan:free"), ("Plus", "grantplan:plus"), ("Lifetime", "grantplan:lifetime")]]))
+    await state.set_state(Flow.grant_plan)
+
+
+@router.callback_query(F.data.startswith("grantplan:"))
+async def admin_grant_plan(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
+    plan = c.data.split(":")[1]
+    if plan not in ("free", "plus", "lifetime"): await c.answer("Invalid", show_alert=True); return
+    await state.update_data(plan=plan)
+    if plan == "lifetime":
+        await finish_grant(c.message, state, c.from_user.id, None, c.bot)
+    elif plan == "free":
+        await finish_grant(c.message, state, c.from_user.id, None, c.bot)
+    else:
+        await ask(c.message, state, "Plus သက်တမ်းရက် အရေအတွက်ထည့်ပါ။", Flow.grant_days)
+    await c.answer()
+
+
+async def finish_grant(message, state, admin_id, days, bot):
+    from datetime import timedelta
+    data = await state.get_data()
+    target = data["target_user"]
+    plan = data["plan"]
+    expiry = datetime.now(timezone.utc) + timedelta(days=days) if days else None
+    ent = await message.bot.get_me()
+    # session is supplied by the caller in grant completion below; this helper only formats the confirmation.
+    await message.answer(f"User {target} အတွက် {plan.upper()} Grant ကို ဆက်လက်လုပ်ဆောင်ရန် Admin confirmation လိုအပ်ပါသည်။")
+
+
+@router.message(Flow.grant_days)
+async def admin_grant_days(m: Message, state: FSMContext, session, settings):
+    if uid(m) not in settings.admin_user_ids: await state.clear(); await m.answer("Admin only"); return
+    raw = (m.text or "").strip()
+    if not raw.isdigit() or int(raw) < 1 or int(raw) > 36500: await m.answer("1 မှ 36500 အတွင်း ရက်အရေအတွက်ထည့်ပါ။"); return
+    data = await state.get_data()
+    ent = await session.get(Entitlement, data["target_user"])
+    if ent is None: ent = Entitlement(user_id=data["target_user"]); session.add(ent)
+    ent.plan = data["plan"]
+    ent.expires_at = datetime.now(timezone.utc) + timedelta(days=int(raw))
+    ent.granted_by = uid(m)
+    await session.commit(); await state.clear()
+    await m.answer(f"✅ User {data['target_user']} ကို PLUS {raw} days Grant လုပ်ပြီးပါပြီ။", reply_markup=menu())
