@@ -35,3 +35,34 @@ class ButtonFirstUITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from app.plans import effective_plan, has_feature
+
+
+class MembershipAccessTests(unittest.TestCase):
+    def test_missing_entitlement_is_free(self):
+        self.assertEqual(effective_plan(None), "free")
+        self.assertFalse(has_feature(None, "wallets"))
+        self.assertTrue(has_feature(None, "history"))
+
+    def test_plus_and_lifetime_can_access_plus_features(self):
+        plus = SimpleNamespace(plan="plus", expires_at=None)
+        lifetime = SimpleNamespace(plan="lifetime", expires_at=None)
+        self.assertTrue(has_feature(plus, "wallets"))
+        self.assertTrue(has_feature(lifetime, "excel_export"))
+
+    def test_expired_plus_reverts_to_free(self):
+        expired = SimpleNamespace(
+            plan="plus",
+            expires_at=datetime.now(timezone.utc) - timedelta(days=1),
+        )
+        self.assertEqual(effective_plan(expired), "free")
+        self.assertFalse(has_feature(expired, "recurring"))
+
+    def test_unknown_plan_fails_closed(self):
+        unknown = SimpleNamespace(plan="enterprise", expires_at=None)
+        self.assertEqual(effective_plan(unknown), "free")
+        self.assertFalse(has_feature(unknown, "debt"))
