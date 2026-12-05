@@ -51,7 +51,7 @@ def callback_feature(data):
 class ButtonPlanGuard(BaseMiddleware):
     async def __call__(self, handler, event, data):
         feature = callback_feature(event.data or "") if isinstance(event, CallbackQuery) else None
-        if feature:
+        if feature and event.from_user.id not in data["settings"].admin_user_ids:
             entitlement = await data["session"].get(Entitlement, event.from_user.id)
             if not has_feature(entitlement, feature):
                 await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။", show_alert=True)
@@ -62,7 +62,7 @@ class ButtonPlanGuard(BaseMiddleware):
                 "👛 Wallets": "wallets", "💳 Debt / Loan": "debt",
                 "🔁 Recurring": "recurring", "🧾 Receipts": "receipts",
             }.get(text)
-            if feature:
+            if feature and event.from_user.id not in data["settings"].admin_user_ids:
                 entitlement = await data["session"].get(Entitlement, event.from_user.id)
                 if not has_feature(entitlement, feature):
                     await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
