@@ -8,7 +8,7 @@ from aiogram.types import (
     InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
 )
 from sqlalchemy import select
-from app.db import Category, Transaction
+from app.db import Category, Transaction, SavingsGoal
 from app.extended_db import (
     Wallet, WalletTransfer, Debt, DebtPayment, RecurringSchedule, Receipt,
     UserPreference, Entitlement, PlanPrice,
@@ -60,6 +60,7 @@ class Flow(StatesGroup):
     grant_user = State()
     grant_plan = State()
     grant_days = State()
+    export_range = State()
 
 
 def uid(event):
@@ -70,7 +71,8 @@ def menu():
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="➕ အသုံးစရိတ်"), KeyboardButton(text="💰 ဝင်ငွေ")],
         [KeyboardButton(text="📅 ဒီနေ့စာရင်း"), KeyboardButton(text="🗓 လစဉ်စာရင်း")],
-        [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="📊 Reports")],
+        [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="🔎 Search")],
+        [KeyboardButton(text="📊 Reports")],
         [KeyboardButton(text="👛 Wallets"), KeyboardButton(text="💳 Debt / Loan")],
         [KeyboardButton(text="🔁 Recurring"), KeyboardButton(text="🧾 Receipts")],
         [KeyboardButton(text="🎯 Budget & Savings"), KeyboardButton(text="🗂 Categories")],
@@ -500,7 +502,7 @@ async def goal_target(m: Message, state: FSMContext, session):
 async def goal_contribute_start(c: CallbackQuery, state: FSMContext, session):
     try: gid = int(c.data.rsplit(":", 1)[1])
     except ValueError: await c.answer("Invalid", show_alert=True); return
-    goal = await session.scalar(select(__import__("app.db", fromlist=["SavingsGoal"]).SavingsGoal).where(__import__("app.db", fromlist=["SavingsGoal"]).SavingsGoal.id == gid, __import__("app.db", fromlist=["SavingsGoal"]).SavingsGoal.user_id == uid(c)))
+    goal = await session.scalar(select(SavingsGoal).where(SavingsGoal.id == gid, SavingsGoal.user_id == uid(c)))
     if not goal: await c.answer("Goal မတွေ့ပါ။", show_alert=True); return
     await state.clear(); await state.update_data(goal_id=gid)
     await ask(c.message, state, f"{goal.title} အတွက် ထည့်မည့်ငွေပမာဏ ({goal.currency})", Flow.goal_contribution)
