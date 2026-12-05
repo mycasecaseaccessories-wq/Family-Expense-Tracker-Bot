@@ -8,6 +8,8 @@ from sqlalchemy import select
 from app.db import Category
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
+from app.plans import has_feature
+from app.extended_db import Entitlement
 from app.services import (
     add_transaction, budget_progress, category_summary, contribute_savings_goal, create_category, create_savings_goal, delete_transaction, excel_file, get_transaction,
     get_user_budgets, get_user_savings_goals, get_user_transactions, lifetime_summary, parse_amount, register_user, remove_category, search_transactions, set_budget, summary, update_transaction,
@@ -21,6 +23,16 @@ class EnsureRegisteredMiddleware(BaseMiddleware):
     async def __call__(self, handler, event: Message, data: dict):
         if event.chat.type == "private" and event.from_user:
             await register_user(data["session"], event.from_user.id, event.from_user.first_name or "")
+            raw = (event.text or "").strip()
+            feature = None
+            if raw.startswith("/analytics"): feature = "analytics"
+            elif raw.startswith("/export"): feature = "excel_export"
+            elif raw.startswith("/goal"): feature = "savings"
+            if feature:
+                entitlement = await data["session"].get(Entitlement, event.from_user.id)
+                if not has_feature(entitlement, feature):
+                    await event.answer("ဤလုပ်ဆောင်ချက်ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
+                    return None
         return await handler(event, data)
 
 
