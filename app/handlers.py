@@ -28,7 +28,7 @@ class EnsureRegisteredMiddleware(BaseMiddleware):
             if raw.startswith("/analytics"): feature = "analytics"
             elif raw.startswith("/export"): feature = "excel_export"
             elif raw.startswith("/goal"): feature = "savings"
-            if feature:
+            if feature and event.from_user.id not in data["settings"].admin_user_ids:
                 entitlement = await data["session"].get(Entitlement, event.from_user.id)
                 if not has_feature(entitlement, feature):
                     await event.answer("ဤလုပ်ဆောင်ချက်ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
