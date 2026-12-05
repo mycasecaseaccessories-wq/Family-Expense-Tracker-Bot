@@ -6,6 +6,7 @@ from aiogram.types import Message, BufferedInputFile
 from sqlalchemy import select
 from app.db import Transaction
 from app.extended_db import Wallet, WalletTransfer, RecurringSchedule, Debt, DebtPayment, Receipt, UserPreference, Entitlement, PlanPrice
+from app.plans import has_feature
 from app.services import parse_amount, excel_file, register_user
 from app.scheduling import next_run_at
 router=Router()
@@ -15,6 +16,19 @@ router.message.filter(F.chat.type=="private")
 async def ensure_extended_user(handler, event, data):
  if event.from_user:
   await register_user(data["session"], event.from_user.id, event.from_user.first_name or "")
+  raw = (event.text or "").strip()
+  feature = None
+  if event.photo or raw.startswith("/receipts"): feature = "receipts"
+  elif raw.startswith(("/wallets", "/wallet_create", "/transfer")): feature = "wallets"
+  elif raw.startswith(("/recurring",)): feature = "recurring"
+  elif raw.startswith("/debt"): feature = "debt"
+  elif raw.startswith("/export_range"): feature = "analytics"
+  elif raw.startswith("/report_schedule"): feature = "scheduled_reports"
+  if feature:
+   entitlement = await data["session"].get(Entitlement, event.from_user.id)
+   if not has_feature(entitlement, feature):
+    await event.answer("ဤလုပ်ဆောင်ချက်ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
+    return None
  return await handler(event, data)
 
 def uid(m): return m.from_user.id
