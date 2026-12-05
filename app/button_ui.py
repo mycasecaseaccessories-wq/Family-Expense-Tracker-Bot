@@ -90,6 +90,14 @@ def inline(rows):
 def home_kb():
     return inline([[("⬅️ Main Menu", "nav:home")]])
 
+def plan_keyboard():
+    return inline([
+        [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
+        [("👑 Lifetime", "plan:lifetime")],
+        [("📋 လက်ရှိ Plan", "plan:current"), ("💳 ဝယ်ယူရန်", "plan:buy")],
+        [("⬅️ Main Menu", "nav:home")],
+    ])
+
 
 def pick_currency(prefix):
     return inline([[("MMK", f"{prefix}:MMK"), ("THB", f"{prefix}:THB")],
