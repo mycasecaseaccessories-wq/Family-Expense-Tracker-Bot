@@ -166,13 +166,13 @@ async def categories(message: Message, session):
     expenses, incomes = [], []
     for row in rows:
         (expenses if row.kind == "expense" else incomes).append(row.name)
-    await message.answer(
-        "📂 သင့် Category များ\n\nအသုံးစရိတ်\n"
-        + ("\n".join(f"• {name}" for name in expenses) or "မရှိသေးပါ")
-        + "\n\nဝင်ငွေ\n"
-        + ("\n".join(f"• {name}" for name in incomes) or "မရှိသေးပါ")
-        + "\n\nစာရင်းအသစ်ထည့်ရာတွင် Category အသစ်ရိုက်ထည့်ပါက အလိုအလျောက် သိမ်းပေးပါမယ်။"
-    )
+    lines = ["📂 သင့် Category များ", "", "အသုံးစရိတ်", *(f"• {name}" for name in expenses), "", "ဝင်ငွေ", *(f"• {name}" for name in incomes)]
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Expense Category", callback_data="category:add:expense"),
+         InlineKeyboardButton(text="➕ Income Category", callback_data="category:add:income")],
+        [InlineKeyboardButton(text="🗑 Category ဖယ်ရှားရန်", callback_data="category:delete:choose")],
+    ])
+    await message.answer("\\n".join(lines), reply_markup=keyboard)
 
 
 async def send_summary(message: Message, session, start: datetime, end: datetime, title: str):
@@ -429,8 +429,11 @@ async def history(message: Message, session):
     for item in items:
         label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
         lines.append(f"#{item.id} | {label} | {item.amount:,.2f} {item.currency} | {item.category}")
-    lines.append("\nပြင်ရန်: /edit ID\nဖျက်ရန်: /delete ID")
-    await message.answer("\n".join(lines))
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"#{item.id} · {item.amount:,.0f} {item.currency} · {item.category[:14]}", callback_data=f"tx:detail:{item.id}")]
+        for item in items
+    ])
+    await message.answer("\\n".join(lines) + "\\n\\nပြင်/ဖျက်ရန် မှတ်တမ်းတစ်ခုကို Button ဖြင့်ရွေးပါ။", reply_markup=keyboard)
 
 
 @router.message(Command("edit"))
