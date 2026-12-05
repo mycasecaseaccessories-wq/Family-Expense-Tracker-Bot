@@ -8,7 +8,7 @@ from aiogram.types import (
     InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
 )
 from sqlalchemy import select
-from app.db import Category, Transaction, SavingsGoal
+from app.db import Category, Transaction, SavingsGoal, User
 from app.extended_db import (
     Wallet, WalletTransfer, Debt, DebtPayment, RecurringSchedule, Receipt,
     UserPreference, Entitlement, PlanPrice,
@@ -645,35 +645,6 @@ async def export_range_run(m: Message, state: FSMContext, session, settings):
     await m.answer("ပင်မ Menu", reply_markup=menu())
 
 
-@router.message(Flow.export_range)
-async def export_range_run(m: Message, state: FSMContext, session, settings):
-    parts = (m.text or "").split()
-    if len(parts) != 2:
-        await m.answer("YYYY-MM-DD YYYY-MM-DD ပုံစံဖြင့် ရက်စွဲ ၂ ခု ထည့်ပါ။")
-        return
-    try:
-        start_date = datetime.strptime(parts[0], "%Y-%m-%d").date()
-        end_date = datetime.strptime(parts[1], "%Y-%m-%d").date()
-    except ValueError:
-        await m.answer("ရက်စွဲပုံစံ မှားနေပါတယ်။ YYYY-MM-DD ကိုသုံးပါ။")
-        return
-    if end_date < start_date:
-        await m.answer("End date သည် Start date ထက် နောက်မကျရပါ။")
-        return
-    start = datetime.combine(start_date, time.min, tzinfo=settings.timezone)
-    end = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=settings.timezone)
-    rows = list(await session.scalars(select(Transaction).where(
-        Transaction.user_id == uid(m), Transaction.created_at >= start, Transaction.created_at < end
-    ).order_by(Transaction.created_at)))
-    await state.clear()
-    if not rows:
-        await m.answer("သတ်မှတ်ရက်အတွင်း မှတ်တမ်းမရှိပါ။", reply_markup=menu())
-        return
-    output = excel_file(rows, settings.timezone)
-    await m.answer_document(BufferedInputFile(output.read(), filename="expense_date_range.xlsx"),
-                            caption=f"{len(rows)} records · {parts[0]} to {parts[1]}")
-    await m.answer("ပင်မ Menu", reply_markup=menu())
-
 @router.message(F.text == "⚙️ Settings")
 async def settings_menu(m: Message, session):
     pref = await session.get(UserPreference, uid(m))
@@ -902,6 +873,10 @@ async def finish_grant(message, state, admin_id, days, session):
     data = await state.get_data()
     target = data["target_user"]
     plan = data["plan"]
+    user = await session.get(User, target)
+    if user is None:
+        session.add(User(id=target, first_name="Telegram User"))
+        await session.flush()
     ent = await session.get(Entitlement, target)
     if ent is None:
         ent = Entitlement(user_id=target)
@@ -919,6 +894,10 @@ async def admin_grant_days(m: Message, state: FSMContext, session, settings):
     raw = (m.text or "").strip()
     if not raw.isdigit() or int(raw) < 1 or int(raw) > 36500: await m.answer("1 မှ 36500 အတွင်း ရက်အရေအတွက်ထည့်ပါ။"); return
     data = await state.get_data()
+    user = await session.get(User, data["target_user"])
+    if user is None:
+        session.add(User(id=data["target_user"], first_name="Telegram User"))
+        await session.flush()
     ent = await session.get(Entitlement, data["target_user"])
     if ent is None: ent = Entitlement(user_id=data["target_user"]); session.add(ent)
     ent.plan = data["plan"]
