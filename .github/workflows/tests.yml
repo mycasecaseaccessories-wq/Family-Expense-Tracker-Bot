@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/button-first-ui, feature/complete-roadmap]
   pull_request:
     branches: [main, feature/complete-roadmap]
 
