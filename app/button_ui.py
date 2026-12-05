@@ -71,8 +71,8 @@ def menu():
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="➕ အသုံးစရိတ်"), KeyboardButton(text="💰 ဝင်ငွေ")],
         [KeyboardButton(text="📅 ဒီနေ့စာရင်း"), KeyboardButton(text="🗓 လစဉ်စာရင်း")],
-        [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="🔎 Search")],
-        [KeyboardButton(text="📊 Reports")],
+        [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="📈 Dashboard")],
+        [KeyboardButton(text="🔎 Search"), KeyboardButton(text="📊 Reports")],
         [KeyboardButton(text="👛 Wallets"), KeyboardButton(text="💳 Debt / Loan")],
         [KeyboardButton(text="🔁 Recurring"), KeyboardButton(text="🧾 Receipts")],
         [KeyboardButton(text="🎯 Budget & Savings"), KeyboardButton(text="🗂 Categories")],
