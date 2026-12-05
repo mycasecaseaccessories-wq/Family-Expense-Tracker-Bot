@@ -142,7 +142,8 @@ def plan_keyboard():
     return inline([
         [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
         [("👑 Lifetime", "plan:lifetime")],
-        [("📋 လက်ရှိ Plan", "plan:current"), ("💳 ဝယ်ယူရန်", "plan:buy")],
+        [("📋 လက်ရှိ Plan", "plan:current")],
+        [("💳 Plus ဝယ်ရန်", "plan:buy:plus"), ("👑 Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
         [("⬅️ Main Menu", "nav:home")],
     ])
 
@@ -171,7 +172,8 @@ async def plans_menu(m: Message, session):
     await m.answer("\n".join(lines), reply_markup=inline([
         [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
         [("👑 Lifetime", "plan:lifetime")],
-        [("📋 လက်ရှိ Plan", "plan:current"), ("💳 ဝယ်ယူရန်", "plan:buy")],
+        [("📋 လက်ရှိ Plan", "plan:current")],
+        [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
         [("🛠 Admin Panel", "admin:home")],
         [("⬅️ Main Menu", "nav:home")],
     ]))
@@ -193,7 +195,9 @@ async def flow_cancel(c: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("plan:"))
 async def plan_action(c: CallbackQuery, session, settings):
-    action = c.data.split(":")[1]
+    parts = c.data.split(":")
+    action = parts[1]
+    requested_plan = parts[2] if len(parts) > 2 else "plus"
     ent = await session.get(Entitlement, uid(c))
     if action == "current":
         body = f"လက်ရှိ Plan: {(ent.plan if ent else 'free').upper()}\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
@@ -205,15 +209,16 @@ async def plan_action(c: CallbackQuery, session, settings):
         body = "👑 LIFETIME\nPlus features အားလုံးကို Lifetime အသုံးပြုခွင့်"
     else:
         admins = list(settings.admin_user_ids)
-        body = "ဝယ်ယူရန် Request ကို Admin ထံ ပို့ပြီးပါပြီ။ ငွေလွှဲအထောက်အထားနှင့် စျေးနှုန်းကို Admin က စစ်ဆေးပြီးမှ Plan ဖွင့်ပေးပါမည်။"
+        body = f"{requested_plan.upper()} Plan ဝယ်ယူရန် Request ကို Admin ထံ ပို့ပြီးပါပြီ။ ငွေလွှဲအထောက်အထားကို Admin က စစ်ဆေးပြီးမှ Plan ဖွင့်ပေးပါမည်။"
         for admin_id in admins:
             try:
-                await c.bot.send_message(admin_id, f"💳 Plan Purchase Request\nUser ID: {uid(c)}\nအတည်ပြုမထားသေးပါ။ ငွေလွှဲစစ်ဆေးပြီးမှ Admin Panel မှ Grant လုပ်ပါ။")
+                await c.bot.send_message(admin_id, f"💳 Plan Purchase Request\nUser ID: {uid(c)}\nRequested Plan: {requested_plan.upper()}\nအတည်ပြုမထားသေးပါ။ ငွေလွှဲစစ်ဆေးပြီးမှ Admin Panel မှ Grant လုပ်ပါ။")
             except Exception:
                 pass
     await c.message.answer(body, reply_markup=inline([
         [("Free", "plan:free"), ("Plus", "plan:plus"), ("Lifetime", "plan:lifetime")],
-        [("ဝယ်ယူရန် Request", "plan:buy"), ("Main Menu", "nav:home")],
+        [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
+        [("Main Menu", "nav:home")],
     ]))
     await c.answer()
 
