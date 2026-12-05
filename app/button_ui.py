@@ -792,30 +792,34 @@ async def admin_grant_user(m: Message, state: FSMContext, settings):
 
 
 @router.callback_query(F.data.startswith("grantplan:"))
-async def admin_grant_plan(c: CallbackQuery, state: FSMContext, settings):
+async def admin_grant_plan(c: CallbackQuery, state: FSMContext, settings, session):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     plan = c.data.split(":")[1]
     if plan not in ("free", "plus", "lifetime"): await c.answer("Invalid", show_alert=True); return
     await state.update_data(plan=plan)
     if plan == "lifetime":
-        await finish_grant(c.message, state, c.from_user.id, None, c.bot)
+        await finish_grant(c.message, state, c.from_user.id, None, session)
     elif plan == "free":
-        await finish_grant(c.message, state, c.from_user.id, None, c.bot)
+        await finish_grant(c.message, state, c.from_user.id, None, session)
     else:
         await ask(c.message, state, "Plus သက်တမ်းရက် အရေအတွက်ထည့်ပါ။", Flow.grant_days)
     await c.answer()
 
 
-async def finish_grant(message, state, admin_id, days, bot):
-    from datetime import timedelta
+async def finish_grant(message, state, admin_id, days, session):
     data = await state.get_data()
     target = data["target_user"]
     plan = data["plan"]
-    expiry = datetime.now(timezone.utc) + timedelta(days=days) if days else None
-    ent = await message.bot.get_me()
-    # session is supplied by the caller in grant completion below; this helper only formats the confirmation.
-    await message.answer(f"User {target} အတွက် {plan.upper()} Grant ကို ဆက်လက်လုပ်ဆောင်ရန် Admin confirmation လိုအပ်ပါသည်။")
-
+    ent = await session.get(Entitlement, target)
+    if ent is None:
+        ent = Entitlement(user_id=target)
+        session.add(ent)
+    ent.plan = plan
+    ent.expires_at = datetime.now(timezone.utc) + timedelta(days=days) if days else None
+    ent.granted_by = admin_id
+    await session.commit()
+    await state.clear()
+    await message.answer(f"✅ User {target} ကို {plan.upper()} Grant လုပ်ပြီးပါပြီ။")
 
 @router.message(Flow.grant_days)
 async def admin_grant_days(m: Message, state: FSMContext, session, settings):
