@@ -30,7 +30,7 @@ class ButtonFirstUITests(unittest.TestCase):
             for button in row
         }
         self.assertTrue({"plan:free", "plan:plus", "plan:lifetime",
-                         "plan:current", "plan:buy"}.issubset(callbacks))
+                         "plan:current", "plan:buy:plus", "plan:buy:lifetime"}.issubset(callbacks))
 
 
 if __name__ == "__main__":
