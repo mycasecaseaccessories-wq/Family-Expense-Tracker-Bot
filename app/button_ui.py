@@ -3,6 +3,7 @@ from decimal import Decimal
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.types import (
     Message, CallbackQuery, KeyboardButton, ReplyKeyboardMarkup,
     InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
@@ -21,9 +22,56 @@ from app.services import (
 )
 from app.scheduling import next_run_at
 from app.states import EditTransaction
+from app.plans import has_feature
 
 router = Router()
 router.message.filter(F.chat.type == "private")
+
+
+FEATURE_LABELS = {
+    "wallets": "Wallets", "debt": "Debt / Loan", "recurring": "Recurring",
+    "savings": "Savings Goals", "analytics": "Advanced Reports / Excel Export",
+    "excel_export": "Excel Export", "receipts": "Receipts",
+    "scheduled_reports": "Scheduled Reports",
+}
+
+
+def callback_feature(data):
+    if data.startswith("wallet:"): return "wallets"
+    if data.startswith("debt:"): return "debt"
+    if data.startswith("recurring:"): return "recurring"
+    if data.startswith("goal:"): return "savings"
+    if data.startswith("receipt:"): return "receipts"
+    if data.startswith("settings:monthly:"): return "scheduled_reports"
+    if data in {"report:analytics", "report:range"}: return "analytics"
+    if data == "report:export": return "excel_export"
+    return None
+
+
+class ButtonPlanGuard(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        feature = callback_feature(event.data or "") if isinstance(event, CallbackQuery) else None
+        if feature:
+            entitlement = await data["session"].get(Entitlement, event.from_user.id)
+            if not has_feature(entitlement, feature):
+                await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။", show_alert=True)
+                return None
+        if isinstance(event, Message):
+            text = (event.text or "").strip()
+            feature = {
+                "👛 Wallets": "wallets", "💳 Debt / Loan": "debt",
+                "🔁 Recurring": "recurring", "🧾 Receipts": "receipts",
+            }.get(text)
+            if feature:
+                entitlement = await data["session"].get(Entitlement, event.from_user.id)
+                if not has_feature(entitlement, feature):
+                    await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
+                    return None
+        return await handler(event, data)
+
+
+router.callback_query.middleware(ButtonPlanGuard())
+router.message.middleware(ButtonPlanGuard())
 
 
 class Flow(StatesGroup):
