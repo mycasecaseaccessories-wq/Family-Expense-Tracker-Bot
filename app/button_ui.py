@@ -20,6 +20,7 @@ from app.services import (
     category_summary, excel_file,
 )
 from app.scheduling import next_run_at
+from app.states import EditTransaction
 
 router = Router()
 router.message.filter(F.chat.type == "private")
@@ -674,9 +675,27 @@ async def transaction_detail(c: CallbackQuery, session):
     except ValueError: await c.answer("Invalid", show_alert=True); return
     row = await session.scalar(select(Transaction).where(Transaction.id == tid, Transaction.user_id == uid(c)))
     if not row: await c.answer("မှတ်တမ်းမတွေ့ပါ။", show_alert=True); return
-    await c.message.answer(f"#{row.id} {row.kind}\n{row.amount:,.2f} {row.currency}\n{row.category}\n{row.note or '-'}\n{row.created_at}", reply_markup=inline([[("🗑 Delete", f"tx:delete:{row.id}")], [("Main Menu", "nav:home")]]))
+    await c.message.answer(f"#{row.id} {row.kind}\n{row.amount:,.2f} {row.currency}\n{row.category}\n{row.note or '-'}\n{row.created_at}", reply_markup=inline([[("✏️ Edit", f"tx:edit:{row.id}"), ("🗑 Delete", f"tx:delete:{row.id}")], [("Main Menu", "nav:home")]]))
     await c.answer()
 
+
+
+@router.callback_query(F.data.startswith("tx:edit:"))
+async def transaction_edit_start(c: CallbackQuery, session, state: FSMContext):
+    try:
+        tid = int(c.data.rsplit(":", 1)[1])
+    except ValueError:
+        await c.answer("Invalid", show_alert=True)
+        return
+    row = await session.scalar(select(Transaction).where(Transaction.id == tid, Transaction.user_id == uid(c)))
+    if not row:
+        await c.answer("မှတ်တမ်းမတွေ့ပါ။", show_alert=True)
+        return
+    await state.clear()
+    await state.update_data(transaction_id=row.id)
+    await state.set_state(EditTransaction.amount)
+    await c.message.answer(f"#{row.id} ပမာဏအသစ်ထည့်ပါ။")
+    await c.answer()
 
 @router.callback_query(F.data.startswith("tx:delete:"))
 async def transaction_delete_prompt(c: CallbackQuery, session):
