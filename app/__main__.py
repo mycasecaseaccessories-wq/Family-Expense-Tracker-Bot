@@ -1,6 +1,6 @@
 import asyncio
 from aiogram import Bot, Dispatcher
-from aiogram.fsm.storage.redis import RedisStorage
+from aiogram.fsm.storage.redis import RedisStorage, RedisEventIsolation
 from aiogram.types import TelegramObject
 from app.config import load_settings
 from app.db import make_db
@@ -21,7 +21,9 @@ async def main():
                 return await handler(event, data)
 
     bot = Bot(settings.bot_token)
-    dp = Dispatcher(storage=RedisStorage.from_url(settings.redis_url))
+    storage = RedisStorage.from_url(settings.redis_url)
+    events_isolation = RedisEventIsolation.from_url(settings.redis_url)
+    dp = Dispatcher(storage=storage, events_isolation=events_isolation)
     dp.update.middleware(SessionMiddleware())
     dp.include_router(router)
     dp.include_router(extended_router)
@@ -35,6 +37,7 @@ async def main():
             await worker
         except asyncio.CancelledError:
             pass
+        await events_isolation.close()
         await dp.storage.close()
         await bot.session.close()
         await engine.dispose()
