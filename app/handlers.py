@@ -6,6 +6,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 from app.db import Category
+from app.extended_db import Wallet
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.plans import has_feature
@@ -123,9 +124,24 @@ async def currency_step(message: Message, state: FSMContext, session):
     if currency not in ("MMK", "THB"):
         await message.answer("MMK သို့မဟုတ် THB ကိုသာ ရွေးပါ။")
         return
-    await state.update_data(currency=currency)
-    await state.set_state(AddTransaction.category)
+    await state.update_data(currency=currency, wallet_id=None)
     kind = (await state.get_data()).get("kind", "expense")
+    entitlement = await session.get(Entitlement, uid(message))
+    is_admin = uid(message) in message.bot_data.get("admin_user_ids", set()) if hasattr(message, "bot_data") else False
+    if has_feature(entitlement, "wallets") or is_admin:
+        wallets = list(await session.scalars(
+            select(Wallet).where(Wallet.user_id == uid(message), Wallet.currency == currency).order_by(Wallet.id)
+        ))
+        if wallets:
+            await state.set_state(AddTransaction.wallet)
+            buttons = [
+                [InlineKeyboardButton(text=f"{w.name} · #{w.id}", callback_data=f"txwallet:{w.id}")]
+                for w in wallets
+            ]
+            buttons.append([InlineKeyboardButton(text="Wallet မချိတ်ဘဲ ဆက်လုပ်မယ်", callback_data="txwallet:none")])
+            await message.answer("ဒီစာရင်းအတွက် Wallet ရွေးပါ။", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+            return
+    await state.set_state(AddTransaction.category)
     rows = await session.scalars(
         select(Category.name).where(Category.user_id == uid(message), Category.kind == kind)
         .order_by(Category.id)
@@ -584,7 +600,7 @@ async def transaction_confirmation(callback: CallbackQuery, session, state: FSMC
     try:
         item = await add_transaction(
             session, callback.from_user.id, data["kind"], parse_amount(data["amount"]),
-            data["currency"], data["category"], data.get("note", ""),
+            data["currency"], data["category"], data.get("note", ""), data.get("wallet_id"),
         )
     except (ValueError, KeyError):
         await state.clear()
