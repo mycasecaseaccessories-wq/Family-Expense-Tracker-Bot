@@ -77,6 +77,9 @@ class ButtonPlanGuard(BaseMiddleware):
             if current_state:
                 state_name = current_state.rsplit(":", 1)[-1]
                 feature = feature or state_features.get(state_name)
+                flow_data = await state.get_data()
+                if flow_data.get("wallet_id") is not None:
+                    feature = "wallets"
             if feature and event.from_user.id not in data["settings"].admin_user_ids:
                 entitlement = await data["session"].get(Entitlement, event.from_user.id)
                 if not has_feature(entitlement, feature):
