@@ -2,7 +2,7 @@
 Private-chat Telegram personal finance tracker. User data is isolated by Telegram numeric ID. MMK and THB are calculated separately.
 
 ## Core features
-Income/expense, categories, daily/monthly summaries, history/edit/delete, XLSX export, budgets, analytics, search and savings goals. Redis FSM, PostgreSQL and Docker Compose are included.
+Income/expense, categories, daily/monthly summaries, history/edit/delete, XLSX export, budgets, analytics, search and savings goals. Redis FSM with per-user event isolation, PostgreSQL, per-user Telegram burst limiting and Docker Compose are included.
 
 ## Button-first Telegram UI
 The persistent main menu provides button navigation for income/expense, daily/monthly summaries, history, dashboard, search, reports, wallets, debt/loans, recurring schedules, receipts, budgets/savings, categories, membership and settings. Numeric/text inputs are used only where a value or note must be entered. Existing slash commands remain as administrative and compatibility fallbacks.
@@ -50,4 +50,4 @@ python -m unittest discover -s tests -v
 GitHub Actions runs tests on pushes and pull requests.
 
 ## Production limitations
-This is a personal per-user tracker, not a shared family workspace. Receipts store Telegram file IDs. Wallet transfers are tracked separately and do not yet reconcile all transactions into wallet balances. Plan pricing and admin grants are available, and feature access is enforced for the current Free/Plus/Lifetime feature set. Purchase requests notify admins, but no payment checkout, payment verification, order approval records, screenshot verification or refund automation is enabled. Confirm current Telegram rules before selling digital services inside Telegram. New-VPS deployment and live Telegram smoke testing must still be performed on the target host. Local backup/restore is CI-tested; off-site backup destination and operational monitoring still require host-specific configuration.
+This is a personal per-user tracker, not a shared family workspace. Receipts store Telegram file IDs. Wallet transfers are tracked separately and do not yet reconcile all transactions into wallet balances. Plan pricing and admin grants are available, and feature access is enforced for the current Free/Plus/Lifetime feature set. Purchase requests notify admins, but no payment checkout, payment verification, order approval records, screenshot verification or refund automation is enabled. Confirm current Telegram rules before selling digital services inside Telegram. New-VPS deployment and live Telegram smoke testing must still be performed on the target host. Local backup/restore is CI-tested; off-site backup destination and operational monitoring still require host-specific configuration. Telegram messages and callbacks have a 12-events-per-10-seconds per-user burst limit (admins are exempt); this in-process limiter assumes a single active bot instance.
