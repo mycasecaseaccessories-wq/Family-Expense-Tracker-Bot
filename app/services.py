@@ -319,6 +319,16 @@ async def remove_category(session, user_id: int, kind: str, name: str):
     return True
 
 
+def calculate_wallet_balance(opening_balance=0, income_total=0, expense_total=0, incoming_transfers=0, outgoing_transfers=0):
+    return (
+        Decimal(opening_balance or 0)
+        + Decimal(income_total or 0)
+        - Decimal(expense_total or 0)
+        + Decimal(incoming_transfers or 0)
+        - Decimal(outgoing_transfers or 0)
+    )
+
+
 async def get_wallet_balances(session, user_id: int):
     wallets = list(await session.scalars(
         select(Wallet).where(Wallet.user_id == user_id).order_by(Wallet.id)
@@ -326,15 +336,19 @@ async def get_wallet_balances(session, user_id: int):
     if not wallets:
         return []
 
-    balances = {wallet.id: Decimal(wallet.opening_balance or 0) for wallet in wallets}
+    totals = {
+        wallet.id: {"income": Decimal("0"), "expense": Decimal("0"),
+                    "incoming": Decimal("0"), "outgoing": Decimal("0")}
+        for wallet in wallets
+    }
     transaction_rows = await session.execute(
         select(Transaction.wallet_id, Transaction.kind, func.sum(Transaction.amount))
         .where(Transaction.user_id == user_id, Transaction.wallet_id.is_not(None))
         .group_by(Transaction.wallet_id, Transaction.kind)
     )
     for wallet_id, kind, total in transaction_rows:
-        if wallet_id in balances:
-            balances[wallet_id] += Decimal(total or 0) * (1 if kind == "income" else -1)
+        if wallet_id in totals and kind in ("income", "expense"):
+            totals[wallet_id][kind] = Decimal(total or 0)
 
     incoming_rows = await session.execute(
         select(WalletTransfer.to_wallet_id, func.sum(WalletTransfer.amount))
@@ -342,8 +356,8 @@ async def get_wallet_balances(session, user_id: int):
         .group_by(WalletTransfer.to_wallet_id)
     )
     for wallet_id, total in incoming_rows:
-        if wallet_id in balances:
-            balances[wallet_id] += Decimal(total or 0)
+        if wallet_id in totals:
+            totals[wallet_id]["incoming"] = Decimal(total or 0)
 
     outgoing_rows = await session.execute(
         select(WalletTransfer.from_wallet_id, func.sum(WalletTransfer.amount))
@@ -351,11 +365,22 @@ async def get_wallet_balances(session, user_id: int):
         .group_by(WalletTransfer.from_wallet_id)
     )
     for wallet_id, total in outgoing_rows:
-        if wallet_id in balances:
-            balances[wallet_id] -= Decimal(total or 0)
+        if wallet_id in totals:
+            totals[wallet_id]["outgoing"] = Decimal(total or 0)
 
-    return [(wallet, balances[wallet.id]) for wallet in wallets]
-
+    return [
+        (
+            wallet,
+            calculate_wallet_balance(
+                wallet.opening_balance,
+                totals[wallet.id]["income"],
+                totals[wallet.id]["expense"],
+                totals[wallet.id]["incoming"],
+                totals[wallet.id]["outgoing"],
+            ),
+        )
+        for wallet in wallets
+    ]
 
 async def get_wallet_balance(session, user_id: int, wallet_id: int):
     rows = await get_wallet_balances(session, user_id)
