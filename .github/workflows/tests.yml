@@ -55,6 +55,12 @@ jobs:
         run: |
           mkdir -p backups
           docker compose up -d db
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then
+              break
+            fi
+            sleep 2
+          done
           docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" restore_source'
           docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d restore_source -c "CREATE TABLE restore_probe (id integer PRIMARY KEY, value text NOT NULL);" -c "INSERT INTO restore_probe VALUES (1, \$\$restore-ok\$\$);"'
           docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" restore_source' | gzip -9 > backups/ci_restore_probe.sql.gz
