@@ -9,7 +9,7 @@ from aiogram.types import (
     InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
 )
 from sqlalchemy import select
-from app.db import Category, Transaction, SavingsGoal, User
+from app.db import Category, Transaction, SavingsGoal
 from app.extended_db import (
     Wallet, WalletTransfer, Debt, DebtPayment, RecurringSchedule, Receipt,
     UserPreference, Entitlement, PlanPrice,
@@ -17,7 +17,7 @@ from app.extended_db import (
 from app.services import (
     parse_amount, set_budget, get_user_budgets, budget_progress,
     create_savings_goal, get_user_savings_goals, contribute_savings_goal,
-    create_category, remove_category, get_user_transactions, lifetime_summary,
+    create_category, remove_category, get_user_transactions, lifetime_summary, register_user,
     category_summary, excel_file,
 )
 from app.scheduling import next_run_at
@@ -943,10 +943,7 @@ async def finish_grant(message, state, admin_id, days, session):
     data = await state.get_data()
     target = data["target_user"]
     plan = data["plan"]
-    user = await session.get(User, target)
-    if user is None:
-        session.add(User(id=target, first_name="Telegram User"))
-        await session.flush()
+    await register_user(session, target, "Telegram User")
     ent = await session.get(Entitlement, target)
     if ent is None:
         ent = Entitlement(user_id=target)
@@ -964,10 +961,7 @@ async def admin_grant_days(m: Message, state: FSMContext, session, settings):
     raw = (m.text or "").strip()
     if not raw.isdigit() or int(raw) < 1 or int(raw) > 36500: await m.answer("1 မှ 36500 အတွင်း ရက်အရေအတွက်ထည့်ပါ။"); return
     data = await state.get_data()
-    user = await session.get(User, data["target_user"])
-    if user is None:
-        session.add(User(id=data["target_user"], first_name="Telegram User"))
-        await session.flush()
+    await register_user(session, data["target_user"], "Telegram User")
     ent = await session.get(Entitlement, data["target_user"])
     if ent is None: ent = Entitlement(user_id=data["target_user"]); session.add(ent)
     ent.plan = data["plan"]
