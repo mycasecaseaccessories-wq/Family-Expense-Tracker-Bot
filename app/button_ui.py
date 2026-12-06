@@ -22,7 +22,7 @@ from app.services import (
 )
 from app.scheduling import next_run_at
 from app.states import EditTransaction
-from app.plans import has_feature
+from app.plans import has_feature, effective_plan
 
 router = Router()
 router.message.filter(F.chat.type == "private")
@@ -166,7 +166,7 @@ async def owned_wallet(session, user_id, wallet_id):
 async def plans_menu(m: Message, session):
     ent = await session.get(Entitlement, uid(m))
     prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True)).order_by(PlanPrice.plan, PlanPrice.term, PlanPrice.currency)))
-    lines = ["💎 Membership Center", f"လက်ရှိ Plan: {(ent.plan if ent else 'free').upper()}"]
+    lines = ["💎 Membership Center", f"လက်ရှိ Plan: {effective_plan(ent).upper()}"]
     lines += [f"• {p.plan.upper()} / {p.term}: {p.amount:,.2f} {p.currency}" for p in prices]
     lines += ["", "Free / Plus / Lifetime ကိုရွေးပါ။ ဝယ်ယူမှုကို Admin က ငွေလွှဲအတည်ပြုပြီးမှ ဖွင့်ပေးပါမည်။"]
     await m.answer("\n".join(lines), reply_markup=inline([
@@ -200,7 +200,7 @@ async def plan_action(c: CallbackQuery, session, settings):
     requested_plan = parts[2] if len(parts) > 2 else "plus"
     ent = await session.get(Entitlement, uid(c))
     if action == "current":
-        body = f"လက်ရှိ Plan: {(ent.plan if ent else 'free').upper()}\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
+        body = f"လက်ရှိ Plan: {effective_plan(ent).upper()}\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
     elif action == "free":
         body = "🆓 FREE\nIncome / Expense, Daily & Monthly Summary, Basic Budget, History"
     elif action == "plus":
