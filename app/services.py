@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from sqlalchemy import select, func, or_
 from app.db import User, Category, Transaction, Budget, SavingsGoal
+from app.extended_db import Wallet, WalletTransfer
 
 DEFAULT_CATEGORIES = {
     "expense": ["စားသောက်စရိတ်", "သွားလာစရိတ်", "Shopping", "အိမ်အသုံးစရိတ်", "ကျန်းမာရေး", "အခြား"],
@@ -35,7 +36,7 @@ def parse_amount(raw: str) -> Decimal:
     return amount.quantize(Decimal("0.01"))
 
 
-async def add_transaction(session, user_id: int, kind: str, amount: Decimal, currency: str, category: str, note: str):
+async def add_transaction(session, user_id: int, kind: str, amount: Decimal, currency: str, category: str, note: str, wallet_id: int | None = None):
     category_name = category.strip()[:64]
     note_text = note.strip()[:500]
     if kind not in ("expense", "income") or currency not in ("MMK", "THB"):
@@ -49,9 +50,15 @@ async def add_transaction(session, user_id: int, kind: str, amount: Decimal, cur
     )
     if existing_category is None:
         session.add(Category(user_id=user_id, name=category_name, kind=kind))
+    if wallet_id is not None:
+        wallet = await session.scalar(
+            select(Wallet).where(Wallet.id == wallet_id, Wallet.user_id == user_id)
+        )
+        if wallet is None or wallet.currency != currency:
+            raise ValueError("ရွေးထားသော Wallet မမှန်ကန်ပါ သို့မဟုတ် Currency မတူပါ။")
     item = Transaction(
         user_id=user_id, kind=kind, amount=amount, currency=currency,
-        category=category_name, note=note_text,
+        category=category_name, note=note_text, wallet_id=wallet_id,
     )
     session.add(item)
     await session.commit()
@@ -310,3 +317,46 @@ async def remove_category(session, user_id: int, kind: str, name: str):
     await session.delete(category)
     await session.commit()
     return True
+
+
+async def get_wallet_balances(session, user_id: int):
+    wallets = list(await session.scalars(
+        select(Wallet).where(Wallet.user_id == user_id).order_by(Wallet.id)
+    ))
+    if not wallets:
+        return []
+
+    balances = {wallet.id: Decimal(wallet.opening_balance or 0) for wallet in wallets}
+    transaction_rows = await session.execute(
+        select(Transaction.wallet_id, Transaction.kind, func.sum(Transaction.amount))
+        .where(Transaction.user_id == user_id, Transaction.wallet_id.is_not(None))
+        .group_by(Transaction.wallet_id, Transaction.kind)
+    )
+    for wallet_id, kind, total in transaction_rows:
+        if wallet_id in balances:
+            balances[wallet_id] += Decimal(total or 0) * (1 if kind == "income" else -1)
+
+    incoming_rows = await session.execute(
+        select(WalletTransfer.to_wallet_id, func.sum(WalletTransfer.amount))
+        .where(WalletTransfer.user_id == user_id)
+        .group_by(WalletTransfer.to_wallet_id)
+    )
+    for wallet_id, total in incoming_rows:
+        if wallet_id in balances:
+            balances[wallet_id] += Decimal(total or 0)
+
+    outgoing_rows = await session.execute(
+        select(WalletTransfer.from_wallet_id, func.sum(WalletTransfer.amount))
+        .where(WalletTransfer.user_id == user_id)
+        .group_by(WalletTransfer.from_wallet_id)
+    )
+    for wallet_id, total in outgoing_rows:
+        if wallet_id in balances:
+            balances[wallet_id] -= Decimal(total or 0)
+
+    return [(wallet, balances[wallet.id]) for wallet in wallets]
+
+
+async def get_wallet_balance(session, user_id: int, wallet_id: int):
+    rows = await get_wallet_balances(session, user_id)
+    return next((balance for wallet, balance in rows if wallet.id == wallet_id), None)
