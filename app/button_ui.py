@@ -297,7 +297,7 @@ async def wallet_menu(m: Message, session):
     ) or "Wallet မရှိသေးပါ။"
     buttons = [[(f"🔁 Transfer #{w.id}", f"wallet:from:{w.id}")] for w, _ in rows]
     buttons += [[("➕ Wallet အသစ်", "wallet:add")], [("⬅️ Main Menu", "nav:home")]]
-    await m.answer("👛 Wallets · Opening Balance + Income/Expense + Transfer တွက်ချက်ထားသော လက်ကျန်\n" + body, reply_markup=inline(buttons))
+    await m.answer("👛 Wallets · Opening Balance + Wallet ချိတ်ထားသော Income/Expense + Transfers\nယခင် Wallet မချိတ်ထားသော Transaction များကို Wallet Balance ထဲ မထည့်တွက်ပါ။\n" + body, reply_markup=inline(buttons))
 
 
 @router.callback_query(F.data == "wallet:add")
