@@ -1,7 +1,7 @@
 import unittest
 
 from app.keyboards import main_menu
-from app.button_ui import menu, plan_keyboard
+from app.button_ui import menu, plan_keyboard, callback_feature
 
 
 class ButtonFirstUITests(unittest.TestCase):
@@ -66,3 +66,30 @@ class MembershipAccessTests(unittest.TestCase):
         unknown = SimpleNamespace(plan="enterprise", expires_at=None)
         self.assertEqual(effective_plan(unknown), "free")
         self.assertFalse(has_feature(unknown, "debt"))
+
+
+class CallbackFeatureMappingTests(unittest.TestCase):
+    def test_membership_gated_callbacks_are_mapped(self):
+        cases = {
+            "wallet:add": "wallets",
+            "wallet:to:5": "wallets",
+            "debt:add": "debt",
+            "debt:pay:3": "debt",
+            "recurring:add": "recurring",
+            "recurring:toggle:4": "recurring",
+            "goal:add": "savings",
+            "goal:contribute:2": "savings",
+            "receipt:9": "receipts",
+            "settings:monthly:on": "scheduled_reports",
+            "report:analytics": "analytics",
+            "report:range": "analytics",
+            "report:export": "excel_export",
+        }
+        for callback_data, expected in cases.items():
+            with self.subTest(callback_data=callback_data):
+                self.assertEqual(callback_feature(callback_data), expected)
+
+    def test_non_premium_callbacks_are_not_gated(self):
+        for callback_data in ("nav:home", "plan:current", "report:dashboard", "category:add:expense"):
+            with self.subTest(callback_data=callback_data):
+                self.assertIsNone(callback_feature(callback_data))
