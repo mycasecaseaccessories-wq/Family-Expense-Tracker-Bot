@@ -196,7 +196,7 @@ async def flow_cancel(c: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("plan:"))
 async def plan_action(c: CallbackQuery, session, settings):
     parts = c.data.split(":")
-    action = parts[1]
+    action = parts[1] if len(parts) > 1 else ""
     requested_plan = parts[2] if len(parts) > 2 else "plus"
     ent = await session.get(Entitlement, uid(c))
     if action == "current":
@@ -204,17 +204,34 @@ async def plan_action(c: CallbackQuery, session, settings):
     elif action == "free":
         body = "🆓 FREE\nIncome / Expense, Daily & Monthly Summary, Basic Budget, History"
     elif action == "plus":
-        body = "⭐ PLUS\nFree features အားလုံး + Advanced Reports, Multiple Wallets, Recurring, Debt Tracking, Savings Goals, Excel Export"
+        body = "⭐ PLUS\nFree features အားလုံး + Wallets, Debt Tracking, Recurring, Savings Goals, Advanced Analytics, Excel Export, Receipts, Monthly Reports"
     elif action == "lifetime":
         body = "👑 LIFETIME\nPlus features အားလုံးကို Lifetime အသုံးပြုခွင့်"
-    else:
+    elif action == "buy":
+        if requested_plan not in ("plus", "lifetime"):
+            await c.answer("Plan မမှန်ကန်ပါ။", show_alert=True)
+            return
         admins = list(settings.admin_user_ids)
-        body = f"{requested_plan.upper()} Plan ဝယ်ယူရန် Request ကို Admin ထံ ပို့ပြီးပါပြီ။ ငွေလွှဲအထောက်အထားကို Admin က စစ်ဆေးပြီးမှ Plan ဖွင့်ပေးပါမည်။"
-        for admin_id in admins:
-            try:
-                await c.bot.send_message(admin_id, f"💳 Plan Purchase Request\nUser ID: {uid(c)}\nRequested Plan: {requested_plan.upper()}\nအတည်ပြုမထားသေးပါ။ ငွေလွှဲစစ်ဆေးပြီးမှ Admin Panel မှ Grant လုပ်ပါ။")
-            except Exception:
-                pass
+        prices = list(await session.scalars(
+            select(PlanPrice).where(PlanPrice.plan == requested_plan, PlanPrice.active.is_(True))
+            .order_by(PlanPrice.term, PlanPrice.currency)
+        ))
+        price_text = "\n".join(f"{p.term}: {p.amount:,.2f} {p.currency}" for p in prices) or "ဈေးနှုန်းကို Admin ထံ မေးမြန်းပါ။"
+        if not admins:
+            body = "Admin ဆက်သွယ်ရန် မသတ်မှတ်ရသေးပါ။ Bot Admin ကို ဆက်သွယ်ပြီးမှ ဝယ်ယူမှုဆက်လုပ်ပါ။"
+        else:
+            body = f"{requested_plan.upper()} Plan ဝယ်ယူရန် Request ကို Admin ထံ ပို့ထားပါတယ်။ ငွေပေးချေမှုကို Admin က သီးခြားအတည်ပြုပြီးမှ Plan ဖွင့်ပေးပါမယ်။\n\nဈေးနှုန်း:\n{price_text}"
+            for admin_id in admins:
+                try:
+                    await c.bot.send_message(
+                        admin_id,
+                        f"💳 Plan Purchase Request\nUser ID: {uid(c)}\nRequested Plan: {requested_plan.upper()}\n{price_text}\nငွေပေးချေမှုကို အတည်မပြုရသေးပါ။",
+                    )
+                except Exception:
+                    pass
+    else:
+        await c.answer("Request မမှန်ကန်ပါ။", show_alert=True)
+        return
     await c.message.answer(body, reply_markup=inline([
         [("Free", "plan:free"), ("Plus", "plan:plus"), ("Lifetime", "plan:lifetime")],
         [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
