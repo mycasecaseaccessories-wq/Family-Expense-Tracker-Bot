@@ -20,6 +20,8 @@ Free includes core income/expense, summaries, history, categories and basic budg
 - /plans, /myplan, /terms, /privacy, /support
 - Admin: /admin, /setprice plus monthly MMK 10000, /grant USER_ID plus 30 or /grant USER_ID lifetime 0
 
+See [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md) for the old-to-new VPS cutover and rollback runbook.
+
 ## Migrations and new-VPS deployment
 Alembic migrations run automatically before bot startup. The initial migration uses create_all(checkfirst=True) to preserve existing tables and data; later migrations add extended tables/columns without dropping legacy data. Always take and verify a backup before changing a live database. Never run docker compose down -v.
 
