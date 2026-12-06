@@ -37,10 +37,10 @@ FEATURE_LABELS = {
 
 
 def callback_feature(data):
-    if data.startswith("wallet:"): return "wallets"
-    if data.startswith("debt:"): return "debt"
-    if data.startswith("recurring:"): return "recurring"
-    if data.startswith("goal:"): return "savings"
+    if data.startswith(("wallet:", "walletcurrency:")): return "wallets"
+    if data.startswith(("debt:", "debtcurrency:")): return "debt"
+    if data.startswith(("recurring:", "reccurrency:", "recfreq:")): return "recurring"
+    if data.startswith(("goal:", "goalcurrency:")): return "savings"
     if data.startswith("receipt:"): return "receipts"
     if data.startswith("settings:monthly:"): return "scheduled_reports"
     if data in {"report:analytics", "report:range"}: return "analytics"
@@ -62,9 +62,25 @@ class ButtonPlanGuard(BaseMiddleware):
                 "👛 Wallets": "wallets", "💳 Debt / Loan": "debt",
                 "🔁 Recurring": "recurring", "🧾 Receipts": "receipts",
             }.get(text)
+            state = data.get("state")
+            current_state = await state.get_state() if state is not None else None
+            state_features = {
+                "wallet_name": "wallets", "wallet_currency": "wallets", "wallet_balance": "wallets",
+                "transfer_amount": "wallets", "debt_person": "debt", "debt_currency": "debt",
+                "debt_amount": "debt", "debt_pay_amount": "debt",
+                "recurring_amount": "recurring", "recurring_currency": "recurring",
+                "recurring_category": "recurring", "recurring_frequency": "recurring",
+                "goal_title": "savings", "goal_currency": "savings", "goal_target": "savings",
+                "goal_contribution": "savings", "export_range": "analytics",
+            }
+            if current_state:
+                state_name = current_state.rsplit(":", 1)[-1]
+                feature = feature or state_features.get(state_name)
             if feature and event.from_user.id not in data["settings"].admin_user_ids:
                 entitlement = await data["session"].get(Entitlement, event.from_user.id)
                 if not has_feature(entitlement, feature):
+                    if state is not None:
+                        await state.clear()
                     await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
                     return None
         return await handler(event, data)
