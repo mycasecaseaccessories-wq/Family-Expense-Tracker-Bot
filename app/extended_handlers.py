@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.db import Transaction
 from app.extended_db import Wallet, WalletTransfer, RecurringSchedule, Debt, DebtPayment, Receipt, UserPreference, Entitlement, PlanPrice
 from app.plans import has_feature, effective_plan
-from app.services import parse_amount, excel_file, register_user
+from app.services import parse_amount, excel_file, register_user, get_wallet_balances, get_wallet_balance
 from app.scheduling import next_run_at
 router=Router()
 router.message.filter(F.chat.type=="private")
@@ -35,8 +35,8 @@ def uid(m): return m.from_user.id
 
 @router.message(Command("wallets"))
 async def wallets(m:Message,session):
- rows=list(await session.scalars(select(Wallet).where(Wallet.user_id==uid(m)).order_by(Wallet.id)))
- await m.answer("👛 Wallet များ (Opening Balance သာ)\n"+("\n".join(f"#{w.id} {w.name} — စတင်လက်ကျန် {w.opening_balance:,.2f} {w.currency}" for w in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /wallet_create Cash MMK 0\nမှတ်ချက်: Transfer များကို သီးခြားမှတ်တမ်းတင်ထားပြီး လက်ကျန်ငွေကို အလိုအလျောက် reconcile မလုပ်သေးပါ။")
+ rows=await get_wallet_balances(session,uid(m))
+ await m.answer("👛 Wallet များ (Opening Balance + linked transactions + transfers)\n"+("\n".join(f"#{w.id} {w.name} — လက်ကျန် {balance:,.2f} {w.currency}" for w,balance in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /wallet_create Cash MMK 0")
 
 @router.message(Command("wallet_create"))
 async def wallet_create(m:Message,session):
@@ -63,6 +63,9 @@ async def transfer(m:Message,session):
  b=await session.scalar(select(Wallet).where(Wallet.id==int(p[2]),Wallet.user_id==uid(m)))
  if not a or not b or a.id==b.id or a.currency!=b.currency:
   await m.answer("Wallet နှစ်ခုလုံး သင့်ပိုင်ဖြစ်ပြီး Currency တူရပါမယ်။"); return
+ balance=await get_wallet_balance(session,uid(m),a.id)
+ if balance is None or amount>balance:
+  await m.answer(f"လက်ကျန်ငွေ မလုံလောက်ပါ။ လက်ရှိလက်ကျန် {balance or Decimal('0'):,.2f} {a.currency}"); return
  session.add(WalletTransfer(user_id=uid(m),from_wallet_id=a.id,to_wallet_id=b.id,amount=amount,currency=a.currency,note=p[4] if len(p)>4 else ""))
  await session.commit(); await m.answer("✅ Wallet Transfer မှတ်တမ်းတင်ပြီးပါပြီ။")
 
