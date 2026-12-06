@@ -4,9 +4,9 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import Message, BufferedInputFile
 from sqlalchemy import select
-from app.db import Transaction
+from app.db import Transaction, User
 from app.extended_db import Wallet, WalletTransfer, RecurringSchedule, Debt, DebtPayment, Receipt, UserPreference, Entitlement, PlanPrice
-from app.plans import has_feature
+from app.plans import has_feature, effective_plan
 from app.services import parse_amount, excel_file, register_user
 from app.scheduling import next_run_at
 router=Router()
@@ -150,7 +150,7 @@ async def report_schedule(m:Message,session):
 async def myplan(m:Message,session):
  ent=await session.get(Entitlement,uid(m))
  if not ent: await m.answer("လက်ရှိ Plan: FREE"); return
- await m.answer(f"Plan: {ent.plan.upper()}\nExpiry: {ent.expires_at or 'Lifetime / မကုန်ဆုံး'}")
+ await m.answer(f"Plan: {effective_plan(ent).upper()}\nExpiry: {ent.expires_at or 'Lifetime / မကုန်ဆုံး'}")
 
 @router.message(Command("admin"))
 async def admin_panel(m:Message,session,settings):
@@ -165,8 +165,15 @@ async def grant(m:Message,session,settings):
  p=(m.text or "").split()
  if len(p)!=4 or not p[1].isdigit() or p[2] not in ("plus","lifetime","free") or (p[2]!="lifetime" and not p[3].isdigit()):
   await m.answer("အသုံးပြုပုံ: /grant USER_ID plus 30 သို့မဟုတ် /grant USER_ID lifetime 0"); return
+ target_user=int(p[1])
+ if p[2]=="plus" and int(p[3])<1:
+  await m.answer("Plus သက်တမ်းသည် အနည်းဆုံး ၁ ရက် ဖြစ်ရပါမယ်။"); return
  expires=None if p[2] in ("lifetime","free") else datetime.now(timezone.utc)+timedelta(days=int(p[3]))
- ent=await session.get(Entitlement,int(p[1]))
+ user=await session.get(User,target_user)
+ if user is None:
+  session.add(User(id=target_user,first_name="Telegram User"))
+  await session.flush()
+ ent=await session.get(Entitlement,target_user)
  if ent is None: ent=Entitlement(user_id=int(p[1])); session.add(ent)
  ent.plan=p[2]; ent.expires_at=expires; ent.granted_by=uid(m); await session.commit()
  await m.answer("✅ Entitlement update ပြီးပါပြီ။")
