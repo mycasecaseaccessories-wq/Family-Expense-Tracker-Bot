@@ -75,6 +75,8 @@ class CallbackFeatureMappingTests(unittest.TestCase):
             "wallet:add": "wallets",
             "wallet:to:5": "wallets",
             "walletcurrency:MMK": "wallets",
+            "txwallet:12": "wallets",
+            "txwallet:none": "wallets",
             "debt:add": "debt",
             "debt:pay:3": "debt",
             "debtcurrency:THB": "debt",
