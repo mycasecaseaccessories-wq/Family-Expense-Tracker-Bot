@@ -4,7 +4,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import Message, BufferedInputFile
 from sqlalchemy import select
-from app.db import Transaction, User
+from app.db import Transaction
 from app.extended_db import Wallet, WalletTransfer, RecurringSchedule, Debt, DebtPayment, Receipt, UserPreference, Entitlement, PlanPrice
 from app.plans import has_feature, effective_plan
 from app.services import parse_amount, excel_file, register_user
@@ -169,10 +169,7 @@ async def grant(m:Message,session,settings):
  if p[2]=="plus" and int(p[3])<1:
   await m.answer("Plus သက်တမ်းသည် အနည်းဆုံး ၁ ရက် ဖြစ်ရပါမယ်။"); return
  expires=None if p[2] in ("lifetime","free") else datetime.now(timezone.utc)+timedelta(days=int(p[3]))
- user=await session.get(User,target_user)
- if user is None:
-  session.add(User(id=target_user,first_name="Telegram User"))
-  await session.flush()
+ await register_user(session,target_user,"Telegram User")
  ent=await session.get(Entitlement,target_user)
  if ent is None: ent=Entitlement(user_id=int(p[1])); session.add(ent)
  ent.plan=p[2]; ent.expires_at=expires; ent.granted_by=uid(m); await session.commit()
