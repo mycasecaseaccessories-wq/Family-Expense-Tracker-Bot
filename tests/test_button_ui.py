@@ -40,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.plans import effective_plan, has_feature
+from app.middleware import UserRateLimitMiddleware
 
 
 class MembershipAccessTests(unittest.TestCase):
@@ -93,3 +94,18 @@ class CallbackFeatureMappingTests(unittest.TestCase):
         for callback_data in ("nav:home", "plan:current", "report:dashboard", "category:add:expense"):
             with self.subTest(callback_data=callback_data):
                 self.assertIsNone(callback_feature(callback_data))
+
+
+class UserRateLimitTests(unittest.TestCase):
+    def test_blocks_bursts_and_allows_after_window(self):
+        limiter = UserRateLimitMiddleware(limit=2, window_seconds=10)
+        self.assertTrue(limiter.allow(100, now=0))
+        self.assertTrue(limiter.allow(100, now=1))
+        self.assertFalse(limiter.allow(100, now=2))
+        self.assertTrue(limiter.allow(100, now=11))
+
+    def test_limits_are_isolated_per_user(self):
+        limiter = UserRateLimitMiddleware(limit=1, window_seconds=10)
+        self.assertTrue(limiter.allow(100, now=0))
+        self.assertFalse(limiter.allow(100, now=1))
+        self.assertTrue(limiter.allow(200, now=1))
