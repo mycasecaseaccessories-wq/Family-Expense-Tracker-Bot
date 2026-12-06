@@ -21,7 +21,8 @@ from app.services import (
     category_summary, excel_file,
 )
 from app.scheduling import next_run_at
-from app.states import EditTransaction
+from app.states import EditTransaction, AddTransaction
+from app.keyboards import category_keyboard
 from app.plans import has_feature, effective_plan
 
 router = Router()
@@ -37,7 +38,7 @@ FEATURE_LABELS = {
 
 
 def callback_feature(data):
-    if data.startswith(("wallet:", "walletcurrency:")): return "wallets"
+    if data.startswith(("wallet:", "walletcurrency:", "txwallet:")): return "wallets"
     if data.startswith(("debt:", "debtcurrency:")): return "debt"
     if data.startswith(("recurring:", "reccurrency:", "recfreq:")): return "recurring"
     if data.startswith(("goal:", "goalcurrency:")): return "savings"
@@ -65,7 +66,7 @@ class ButtonPlanGuard(BaseMiddleware):
             state = data.get("state")
             current_state = await state.get_state() if state is not None else None
             state_features = {
-                "wallet_name": "wallets", "wallet_currency": "wallets", "wallet_balance": "wallets",
+                "wallet_name": "wallets", "wallet_currency": "wallets", "wallet_balance": "wallets", "wallet": "wallets",
                 "transfer_amount": "wallets", "debt_person": "debt", "debt_currency": "debt",
                 "debt_amount": "debt", "debt_pay_amount": "debt",
                 "recurring_amount": "recurring", "recurring_currency": "recurring",
@@ -253,6 +254,37 @@ async def plan_action(c: CallbackQuery, session, settings):
         [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
         [("Main Menu", "nav:home")],
     ]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("txwallet:"))
+async def transaction_wallet_select(c: CallbackQuery, state: FSMContext, session):
+    if await state.get_state() != AddTransaction.wallet.state:
+        await c.answer("ဒီ Wallet ရွေးချယ်မှု သက်တမ်းကုန်သွားပါပြီ။", show_alert=True)
+        return
+    data = await state.get_data()
+    choice = c.data.split(":", 1)[1]
+    if choice == "none":
+        wallet_id = None
+    elif choice.isdigit():
+        wallet = await owned_wallet(session, uid(c), int(choice))
+        if wallet is None or wallet.currency != data.get("currency"):
+            await c.answer("သင့် Wallet မဟုတ်ပါ သို့မဟုတ် Currency မတူပါ။", show_alert=True)
+            return
+        wallet_id = wallet.id
+    else:
+        await c.answer("ရွေးချယ်မှု မမှန်ကန်ပါ။", show_alert=True)
+        return
+    await state.update_data(wallet_id=wallet_id)
+    await state.set_state(AddTransaction.category)
+    kind = (await state.get_data()).get("kind", "expense")
+    rows = await session.scalars(
+        select(Category.name).where(Category.user_id == uid(c), Category.kind == kind).order_by(Category.id)
+    )
+    await c.message.answer(
+        "Category ကို Button နဲ့ရွေးပါ။ မရှိသေးရင် ကိုယ်ပိုင်အမည်ကို ရိုက်ထည့်နိုင်ပါတယ်။",
+        reply_markup=category_keyboard(list(rows)),
+    )
     await c.answer()
 
 
