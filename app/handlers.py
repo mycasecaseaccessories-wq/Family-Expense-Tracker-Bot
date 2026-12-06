@@ -119,7 +119,7 @@ async def amount_step(message: Message, state: FSMContext):
 
 
 @router.message(AddTransaction.currency)
-async def currency_step(message: Message, state: FSMContext, session):
+async def currency_step(message: Message, state: FSMContext, session, settings):
     currency = (message.text or "").strip().upper().replace("/", "")
     if currency not in ("MMK", "THB"):
         await message.answer("MMK သို့မဟုတ် THB ကိုသာ ရွေးပါ။")
@@ -127,7 +127,7 @@ async def currency_step(message: Message, state: FSMContext, session):
     await state.update_data(currency=currency, wallet_id=None)
     kind = (await state.get_data()).get("kind", "expense")
     entitlement = await session.get(Entitlement, uid(message))
-    is_admin = uid(message) in message.bot_data.get("admin_user_ids", set()) if hasattr(message, "bot_data") else False
+    is_admin = uid(message) in settings.admin_user_ids
     if has_feature(entitlement, "wallets") or is_admin:
         wallets = list(await session.scalars(
             select(Wallet).where(Wallet.user_id == uid(message), Wallet.currency == currency).order_by(Wallet.id)
