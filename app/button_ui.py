@@ -258,11 +258,14 @@ async def plan_action(c: CallbackQuery, session, settings):
 
 @router.message(F.text == "👛 Wallets")
 async def wallet_menu(m: Message, session):
-    rows = list(await session.scalars(select(Wallet).where(Wallet.user_id == uid(m)).order_by(Wallet.id)))
-    body = "\n".join(f"#{w.id} {w.name} · Opening {w.opening_balance:,.2f} {w.currency}" for w in rows) or "Wallet မရှိသေးပါ။"
-    buttons = [[(f"🔁 Transfer #{w.id}", f"wallet:from:{w.id}")] for w in rows]
+    rows = await get_wallet_balances(session, uid(m))
+    body = "\n".join(
+        f"#{w.id} {w.name} · လက်ကျန် {balance:,.2f} {w.currency}"
+        for w, balance in rows
+    ) or "Wallet မရှိသေးပါ။"
+    buttons = [[(f"🔁 Transfer #{w.id}", f"wallet:from:{w.id}")] for w, _ in rows]
     buttons += [[("➕ Wallet အသစ်", "wallet:add")], [("⬅️ Main Menu", "nav:home")]]
-    await m.answer("👛 Wallets (လက်ရှိ Opening Balance နှင့် Transfer Ledger ကို သီးခြားပြထားသည်)\n" + body, reply_markup=inline(buttons))
+    await m.answer("👛 Wallets · Opening Balance + Income/Expense + Transfer တွက်ချက်ထားသော လက်ကျန်\n" + body, reply_markup=inline(buttons))
 
 
 @router.callback_query(F.data == "wallet:add")
@@ -341,6 +344,10 @@ async def transfer_amount(m: Message, state: FSMContext, session):
     target = await owned_wallet(session, uid(m), data["target_id"])
     if not source or not target or source.currency != target.currency:
         await state.clear(); await m.answer("Wallet မတွေ့ပါ။ ပြန်စတင်ပါ။", reply_markup=menu()); return
+    source_balance = await get_wallet_balance(session, uid(m), source.id)
+    if source_balance is None or amount > source_balance:
+        await m.answer(f"လက်ကျန်ငွေ မလုံလောက်ပါ။ လက်ရှိလက်ကျန် {source_balance or Decimal('0'):,.2f} {source.currency}")
+        return
     session.add(WalletTransfer(user_id=uid(m), from_wallet_id=source.id, to_wallet_id=target.id, amount=amount, currency=source.currency, note=""))
     await session.commit(); await state.clear()
     await m.answer(f"✅ Transfer Ledger မှတ်တမ်းတင်ပြီးပါပြီ။ {amount:,.2f} {source.currency}\nမှတ်ချက်: Wallet balance ကို လက်ရှိတွင် အလိုအလျောက် reconcile မလုပ်သေးပါ။", reply_markup=menu())
