@@ -56,6 +56,15 @@ jobs:
         run: |
           alembic upgrade head
           alembic current
+      - name: Validate upgrade from pre-wallet schema
+        env:
+          PGPASSWORD: test_password
+        run: |
+          createdb -h localhost -U expense_app expense_legacy_test
+          DATABASE_URL=postgresql+psycopg://expense_app:test_password@localhost:5432/expense_legacy_test alembic upgrade 0003_monthly_report_dedupe
+          psql -h localhost -U expense_app -d expense_legacy_test -v ON_ERROR_STOP=1 -c "ALTER TABLE transactions DROP CONSTRAINT IF EXISTS fk_transactions_wallet_id_wallets; DROP INDEX IF EXISTS ix_transactions_wallet_id; ALTER TABLE transactions DROP COLUMN IF EXISTS wallet_id;"
+          DATABASE_URL=postgresql+psycopg://expense_app:test_password@localhost:5432/expense_legacy_test alembic upgrade head
+          psql -h localhost -U expense_app -d expense_legacy_test -v ON_ERROR_STOP=1 -c "SELECT wallet_id FROM transactions LIMIT 0;"
       - name: Validate backup script syntax
         run: for script in scripts/*.sh; do bash -n "$script"; done
       - name: Validate Docker Compose configuration
