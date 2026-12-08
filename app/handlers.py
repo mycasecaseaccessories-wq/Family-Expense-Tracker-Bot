@@ -10,6 +10,7 @@ from app.extended_db import Wallet
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.plans import has_feature
+from app.history_format import build_history_view
 from app.extended_db import Entitlement
 from app.services import (
     add_transaction, budget_progress, category_summary, contribute_savings_goal, create_category, create_savings_goal, delete_transaction, excel_file, get_transaction,
@@ -447,20 +448,17 @@ async def search_command(message: Message, session):
 
 @router.message(Command("history"))
 @router.message(F.text == "📋 မှတ်တမ်း")
-async def history(message: Message, session):
+async def history(message: Message, session, settings):
     items = await get_user_transactions(session, uid(message), 20)
     if not items:
-        await message.answer("မှတ်တမ်း မရှိသေးပါ။")
+        await message.answer("📋 မှတ်တမ်း မရှိသေးပါ။", reply_markup=main_menu())
         return
-    lines = ["📋 နောက်ဆုံးမှတ်တမ်းများ"]
-    for item in items:
-        label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
-        lines.append(f"#{item.id} | {label} | {item.amount:,.2f} {item.currency} | {item.category}")
+    body, button_rows = build_history_view(items, settings.timezone)
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"#{item.id} · {item.amount:,.0f} {item.currency} · {item.category[:14]}", callback_data=f"tx:detail:{item.id}")]
-        for item in items
+        [InlineKeyboardButton(text=label, callback_data=f"tx:detail:{transaction_id}")]
+        for label, transaction_id in button_rows
     ])
-    await message.answer("\\n".join(lines) + "\\n\\nပြင်/ဖျက်ရန် မှတ်တမ်းတစ်ခုကို Button ဖြင့်ရွေးပါ။", reply_markup=keyboard)
+    await message.answer(body, reply_markup=keyboard)
 
 
 @router.message(Command("edit"))
