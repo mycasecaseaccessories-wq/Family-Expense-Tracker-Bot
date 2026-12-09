@@ -2,9 +2,9 @@ name: tests
 
 on:
   push:
-    branches: [main, feature/button-first-ui, feature/complete-roadmap]
+    branches: [main, feature/button-first-ui, feature/complete-roadmap, feature/history-ui]
   pull_request:
-    branches: [main, feature/complete-roadmap]
+    branches: [main, feature/complete-roadmap, feature/button-first-ui]
 
 jobs:
   test:
