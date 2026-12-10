@@ -80,6 +80,21 @@ async def get_user_transactions(session, user_id: int, limit: int = 30):
     return list(result)
 
 
+async def get_user_transactions_page(session, user_id: int, limit: int = 5, offset: int = 0):
+    """Return one newest-first page and the user's total transaction count."""
+    safe_limit = max(1, min(int(limit), 100))
+    safe_offset = max(0, int(offset))
+    total = await session.scalar(
+        select(func.count(Transaction.id)).where(Transaction.user_id == user_id)
+    )
+    rows = await session.scalars(
+        select(Transaction).where(Transaction.user_id == user_id)
+        .order_by(Transaction.created_at.desc(), Transaction.id.desc())
+        .limit(safe_limit).offset(safe_offset)
+    )
+    return list(rows), int(total or 0)
+
+
 async def update_transaction(session, user_id: int, transaction_id: int, amount: Decimal,
                              currency: str, category: str, note: str):
     item = await get_transaction(session, user_id, transaction_id)
