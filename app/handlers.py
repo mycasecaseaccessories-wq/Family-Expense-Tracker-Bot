@@ -10,11 +10,11 @@ from app.extended_db import Wallet
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
 from app.plans import has_feature
-from app.history_format import build_history_view
+from app.history_format import build_history_page
 from app.extended_db import Entitlement
 from app.services import (
     add_transaction, budget_progress, category_summary, contribute_savings_goal, create_category, create_savings_goal, delete_transaction, excel_file, get_transaction,
-    get_user_budgets, get_user_savings_goals, get_user_transactions, lifetime_summary, parse_amount, register_user, remove_category, search_transactions, set_budget, summary, update_transaction,
+    get_user_budgets, get_user_savings_goals, get_user_transactions, get_user_transactions_page, lifetime_summary, parse_amount, register_user, remove_category, search_transactions, set_budget, summary, update_transaction,
 )
 
 router = Router()
@@ -446,19 +446,95 @@ async def search_command(message: Message, session):
     await message.answer("\n".join(lines), reply_markup=main_menu())
 
 
+async def render_history_page(target, session, settings, user_id: int, page: int, edit: bool = False):
+    page_size = 5
+    items, total = await get_user_transactions_page(
+        session, user_id, limit=page_size, offset=max(0, page) * page_size
+    )
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    requested_page = max(0, page)
+    page = min(requested_page, total_pages - 1)
+    if page != requested_page:
+        items, total = await get_user_transactions_page(
+            session, user_id, limit=page_size, offset=page * page_size
+        )
+        total_pages = max(1, (total + page_size - 1) // page_size)
+
+    body, button_rows, page, total_pages = build_history_page(
+        items, settings.timezone, page, total, page_size
+    )
+    rows = [
+        [InlineKeyboardButton(
+            text=label, callback_data=f"history:detail:{transaction_id}:{page}"
+        )]
+        for label, transaction_id in button_rows
+    ]
+    navigation = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton(
+            text="‹ Previous", callback_data=f"history:page:{page - 1}"
+        ))
+    if page + 1 < total_pages:
+        navigation.append(InlineKeyboardButton(
+            text="Next ›", callback_data=f"history:page:{page + 1}"
+        ))
+    if navigation:
+        rows.append(navigation)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+    if edit:
+        await target.edit_text(body, reply_markup=keyboard)
+    else:
+        await target.answer(body, reply_markup=keyboard or main_menu())
+
+
 @router.message(Command("history"))
 @router.message(F.text == "📋 မှတ်တမ်း")
 async def history(message: Message, session, settings):
-    items = await get_user_transactions(session, uid(message), 20)
-    if not items:
-        await message.answer("📋 မှတ်တမ်း မရှိသေးပါ။", reply_markup=main_menu())
+    await render_history_page(message, session, settings, uid(message), 0)
+
+
+@router.callback_query(F.data.startswith("history:page:"))
+async def history_page_callback(callback: CallbackQuery, session, settings):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer()
         return
-    body, button_rows = build_history_view(items, settings.timezone)
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=label, callback_data=f"tx:detail:{transaction_id}")]
-        for label, transaction_id in button_rows
-    ])
-    await message.answer(body, reply_markup=keyboard)
+    try:
+        page = int(callback.data.rsplit(":", 1)[1])
+    except (ValueError, IndexError):
+        await callback.answer("မမှန်ကန်သော စာမျက်နှာ။", show_alert=True)
+        return
+    await render_history_page(callback.message, session, settings, callback.from_user.id, page, edit=True)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("history:detail:"))
+async def history_detail_callback(callback: CallbackQuery, session):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer()
+        return
+    try:
+        _, _, transaction_id, page = callback.data.split(":")
+        item = await get_transaction(session, callback.from_user.id, int(transaction_id))
+        page = max(0, int(page))
+    except (ValueError, TypeError):
+        item = None
+        page = 0
+    if item is None:
+        await callback.answer("ဒီမှတ်တမ်းကို မတွေ့ပါ။", show_alert=True)
+        return
+    label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
+    body = (
+        f"🧾 မှတ်တမ်းအသေးစိတ် · #{item.id}\n"
+        f"အမျိုးအစား: {label}\nပမာဏ: {item.amount:,.2f} {item.currency}\n"
+        f"Category: {item.category}\nမှတ်ချက်: {item.note or 'မရှိ'}\n\n"
+        f"ပြင်ရန်: /edit {item.id}\nဖျက်ရန်: /delete {item.id}"
+    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="‹ မှတ်တမ်းသို့ပြန်", callback_data=f"history:page:{page}")
+    ]])
+    await callback.message.edit_text(body, reply_markup=keyboard)
+    await callback.answer()
 
 
 @router.message(Command("edit"))

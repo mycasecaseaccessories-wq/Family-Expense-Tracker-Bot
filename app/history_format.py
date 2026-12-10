@@ -1,27 +1,4 @@
-from collections import defaultdict
-from datetime import datetime, timedelta, timezone
-
-
-CATEGORY_ICONS = {
-    "စားသောက်": "🍜",
-    "အစားအသောက်": "🍜",
-    "သွားလာ": "🚕",
-    "shopping": "🛍️",
-    "ဝယ်ယူ": "🛍️",
-    "အိမ်": "🏠",
-    "ကျန်းမာ": "🏥",
-    "လစာ": "💼",
-    "လုပ်ငန်း": "🏪",
-    "အခြား": "📌",
-}
-
-
-def category_icon(name: str) -> str:
-    lowered = name.casefold()
-    for keyword, icon in CATEGORY_ICONS.items():
-        if keyword.casefold() in lowered:
-            return icon
-    return "📂"
+from datetime import timezone
 
 
 def local_created_at(item, timezone_info):
@@ -33,64 +10,36 @@ def local_created_at(item, timezone_info):
     return created.astimezone(timezone_info)
 
 
-def build_history_view(items, timezone_info, now=None):
-    """Return a readable date/category-grouped history message and detail-button labels."""
-    local_now = now or datetime.now(timezone_info)
-    today = local_now.date()
-    yesterday = today - timedelta(days=1)
-    grouped = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(list))))
-    button_rows = []
+def build_history_page(items, timezone_info, page, total_count, page_size=5):
+    """Build a compact, paginated history view from newest-first transactions."""
+    page_size = max(1, int(page_size))
+    total_count = max(0, int(total_count))
+    total_pages = max(1, (total_count + page_size - 1) // page_size)
+    page = min(max(0, int(page)), total_pages - 1)
 
+    if not items:
+        return "📋 မှတ်တမ်း မရှိသေးပါ။", [], page, total_pages
+
+    lines = ["📋 ငွေကြေးမှတ်တမ်း", f"နောက်ဆုံးမှတ်တမ်းများ · {total_count} ခု"]
+    button_rows = []
     for item in items:
         created = local_created_at(item, timezone_info)
         if created is None:
-            continue
-        grouped[created.date()][item.kind][item.currency][item.category].append((created, item))
-        button_rows.append((
-            f"#{item.id} · {created:%I:%M %p} · {item.amount:,.0f} {item.currency} · {item.category[:12]}",
-            item.id,
-        ))
-
-    if not grouped:
-        return "📋 မှတ်တမ်း မရှိသေးပါ။", []
-
-    lines = ["📋 ငွေကြေးမှတ်တမ်း", "ရက်စွဲ · Category · အချိန်အလိုက် စီထားသည်"]
-    for day in sorted(grouped, reverse=True):
-        if day == today:
-            day_label = f"ဒီနေ့ · {day:%d %b %Y}"
-        elif day == yesterday:
-            day_label = f"မနေ့က · {day:%d %b %Y}"
+            date_label = "ရက်စွဲမရှိ"
+            time_label = "--:--"
         else:
-            day_label = day.strftime("%d %b %Y (%A)")
-        lines.extend(["", f"📅 {day_label}", "━━━━━━━━━━━━━━"])
+            date_label = created.strftime("%d %b")
+            time_label = created.strftime("%I:%M %p")
+        kind_label = "💸" if item.kind == "expense" else "💰"
+        lines.append(
+            f"{kind_label} #{item.id} · {date_label} {time_label}\n"
+            f"   {item.amount:,.2f} {item.currency} · {item.category}"
+        )
+        if getattr(item, "note", ""):
+            lines.append(f"   မှတ်ချက်: {item.note[:60]}")
 
-        for kind in ("expense", "income"):
-            currencies = grouped[day].get(kind, {})
-            for currency in ("MMK", "THB"):
-                categories = currencies.get(currency, {})
-                if not categories:
-                    continue
-                total = sum(
-                    (item.amount for entries in categories.values() for _, item in entries),
-                    start=0,
-                )
-                kind_label = "💸 အသုံးစရိတ်" if kind == "expense" else "💰 ဝင်ငွေ"
-                lines.append(f"{kind_label}: {total:,.2f} {currency}")
-                ordered_categories = sorted(
-                    categories.items(),
-                    key=lambda pair: sum((item.amount for _, item in pair[1]), start=0),
-                    reverse=True,
-                )
-                for category, entries in ordered_categories:
-                    category_total = sum((item.amount for _, item in entries), start=0)
-                    lines.append(
-                        f"  {category_icon(category)} {category} · {category_total:,.2f} {currency}"
-                    )
-                    for created, item in sorted(entries, key=lambda pair: pair[0], reverse=True):
-                        note = f" · {item.note[:35]}" if getattr(item, "note", "") else ""
-                        lines.append(
-                            f"     {created:%I:%M %p} · #{item.id} · {item.amount:,.2f}{note}"
-                        )
+        button_label = f"#{item.id} · {item.amount:,.0f} {item.currency}"
+        button_rows.append((button_label[:60], item.id))
 
-    lines.extend(["", "━━━━━━━━━━━━━━", "မှတ်တမ်းတစ်ခုကို Button နှိပ်ပြီး အသေးစိတ်ကြည့်ရန်၊ ပြင်ရန် သို့မဟုတ် ဖျက်ရန် ရွေးပါ။"])
-    return "\n".join(lines), button_rows
+    lines.extend(["", f"စာမျက်နှာ {page + 1} / {total_pages}"])
+    return "\n".join(lines), button_rows, page, total_pages
