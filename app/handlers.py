@@ -452,9 +452,9 @@ async def render_history_page(target, session, settings, user_id: int, page: int
         session, user_id, limit=page_size, offset=max(0, page) * page_size
     )
     total_pages = max(1, (total + page_size - 1) // page_size)
-    page = min(max(0, page), total_pages - 1)
-    if not items and page > 0:
-        page -= 1
+    requested_page = max(0, page)
+    page = min(requested_page, total_pages - 1)
+    if page != requested_page:
         items, total = await get_user_transactions_page(
             session, user_id, limit=page_size, offset=page * page_size
         )
