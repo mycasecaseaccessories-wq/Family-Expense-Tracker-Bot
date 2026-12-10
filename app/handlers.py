@@ -446,7 +446,7 @@ async def search_command(message: Message, session):
     await message.answer("\n".join(lines), reply_markup=main_menu())
 
 
-async def render_history_page(target, session, settings, user_id: int, page: int):
+async def render_history_page(target, session, settings, user_id: int, page: int, edit: bool = False):
     page_size = 5
     items, total = await get_user_transactions_page(
         session, user_id, limit=page_size, offset=max(0, page) * page_size
@@ -482,10 +482,10 @@ async def render_history_page(target, session, settings, user_id: int, page: int
         rows.append(navigation)
     keyboard = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
-    if isinstance(target, Message):
-        await target.answer(body, reply_markup=keyboard or main_menu())
-    else:
+    if edit:
         await target.edit_text(body, reply_markup=keyboard)
+    else:
+        await target.answer(body, reply_markup=keyboard or main_menu())
 
 
 @router.message(Command("history"))
@@ -504,7 +504,7 @@ async def history_page_callback(callback: CallbackQuery, session, settings):
     except (ValueError, IndexError):
         await callback.answer("မမှန်ကန်သော စာမျက်နှာ။", show_alert=True)
         return
-    await render_history_page(callback.message, session, settings, callback.from_user.id, page)
+    await render_history_page(callback.message, session, settings, callback.from_user.id, page, edit=True)
     await callback.answer()
 
 
