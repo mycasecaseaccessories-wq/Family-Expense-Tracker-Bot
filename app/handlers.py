@@ -6,11 +6,15 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import select
 from app.db import Category
+from app.extended_db import Wallet
 from app.keyboards import (category_keyboard, confirm_transaction_keyboard, currency_keyboard, flow_keyboard, main_menu)
 from app.states import AddTransaction, ConfirmTransaction, EditTransaction
+from app.plans import has_feature
+from app.history_format import build_history_page
+from app.extended_db import Entitlement
 from app.services import (
     add_transaction, budget_progress, category_summary, contribute_savings_goal, create_category, create_savings_goal, delete_transaction, excel_file, get_transaction,
-    get_user_budgets, get_user_savings_goals, get_user_transactions, lifetime_summary, parse_amount, register_user, remove_category, search_transactions, set_budget, summary, update_transaction,
+    get_user_budgets, get_user_savings_goals, get_user_transactions, get_user_transactions_page, lifetime_summary, parse_amount, register_user, remove_category, search_transactions, set_budget, summary, update_transaction,
 )
 
 router = Router()
@@ -21,6 +25,16 @@ class EnsureRegisteredMiddleware(BaseMiddleware):
     async def __call__(self, handler, event: Message, data: dict):
         if event.chat.type == "private" and event.from_user:
             await register_user(data["session"], event.from_user.id, event.from_user.first_name or "")
+            raw = (event.text or "").strip()
+            feature = None
+            if raw.startswith("/analytics"): feature = "analytics"
+            elif raw.startswith("/export"): feature = "excel_export"
+            elif raw.startswith("/goal"): feature = "savings"
+            if feature and event.from_user.id not in data["settings"].admin_user_ids:
+                entitlement = await data["session"].get(Entitlement, event.from_user.id)
+                if not has_feature(entitlement, feature):
+                    await event.answer("ဤလုပ်ဆောင်ချက်ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
+                    return None
         return await handler(event, data)
 
 
@@ -106,14 +120,29 @@ async def amount_step(message: Message, state: FSMContext):
 
 
 @router.message(AddTransaction.currency)
-async def currency_step(message: Message, state: FSMContext, session):
+async def currency_step(message: Message, state: FSMContext, session, settings):
     currency = (message.text or "").strip().upper().replace("/", "")
     if currency not in ("MMK", "THB"):
         await message.answer("MMK သို့မဟုတ် THB ကိုသာ ရွေးပါ။")
         return
-    await state.update_data(currency=currency)
-    await state.set_state(AddTransaction.category)
+    await state.update_data(currency=currency, wallet_id=None)
     kind = (await state.get_data()).get("kind", "expense")
+    entitlement = await session.get(Entitlement, uid(message))
+    is_admin = uid(message) in settings.admin_user_ids
+    if has_feature(entitlement, "wallets") or is_admin:
+        wallets = list(await session.scalars(
+            select(Wallet).where(Wallet.user_id == uid(message), Wallet.currency == currency).order_by(Wallet.id)
+        ))
+        if wallets:
+            await state.set_state(AddTransaction.wallet)
+            buttons = [
+                [InlineKeyboardButton(text=f"{w.name} · #{w.id}", callback_data=f"txwallet:{w.id}")]
+                for w in wallets
+            ]
+            buttons.append([InlineKeyboardButton(text="Wallet မချိတ်ဘဲ ဆက်လုပ်မယ်", callback_data="txwallet:none")])
+            await message.answer("ဒီစာရင်းအတွက် Wallet ရွေးပါ။", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+            return
+    await state.set_state(AddTransaction.category)
     rows = await session.scalars(
         select(Category.name).where(Category.user_id == uid(message), Category.kind == kind)
         .order_by(Category.id)
@@ -166,13 +195,13 @@ async def categories(message: Message, session):
     expenses, incomes = [], []
     for row in rows:
         (expenses if row.kind == "expense" else incomes).append(row.name)
-    await message.answer(
-        "📂 သင့် Category များ\n\nအသုံးစရိတ်\n"
-        + ("\n".join(f"• {name}" for name in expenses) or "မရှိသေးပါ")
-        + "\n\nဝင်ငွေ\n"
-        + ("\n".join(f"• {name}" for name in incomes) or "မရှိသေးပါ")
-        + "\n\nစာရင်းအသစ်ထည့်ရာတွင် Category အသစ်ရိုက်ထည့်ပါက အလိုအလျောက် သိမ်းပေးပါမယ်။"
-    )
+    lines = ["📂 သင့် Category များ", "", "အသုံးစရိတ်", *(f"• {name}" for name in expenses), "", "ဝင်ငွေ", *(f"• {name}" for name in incomes)]
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Expense Category", callback_data="category:add:expense"),
+         InlineKeyboardButton(text="➕ Income Category", callback_data="category:add:income")],
+        [InlineKeyboardButton(text="🗑 Category ဖယ်ရှားရန်", callback_data="category:delete:choose")],
+    ])
+    await message.answer("\\n".join(lines), reply_markup=keyboard)
 
 
 async def send_summary(message: Message, session, start: datetime, end: datetime, title: str):
@@ -394,7 +423,6 @@ async def savings_goal_command(message: Message, session):
 
 
 @router.message(Command("search"))
-@router.message(F.text == "🔎 Search")
 async def search_command(message: Message, session):
     raw = (message.text or "").strip()
     if raw == "🔎 Search":
@@ -418,19 +446,95 @@ async def search_command(message: Message, session):
     await message.answer("\n".join(lines), reply_markup=main_menu())
 
 
+async def render_history_page(target, session, settings, user_id: int, page: int, edit: bool = False):
+    page_size = 5
+    items, total = await get_user_transactions_page(
+        session, user_id, limit=page_size, offset=max(0, page) * page_size
+    )
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    requested_page = max(0, page)
+    page = min(requested_page, total_pages - 1)
+    if page != requested_page:
+        items, total = await get_user_transactions_page(
+            session, user_id, limit=page_size, offset=page * page_size
+        )
+        total_pages = max(1, (total + page_size - 1) // page_size)
+
+    body, button_rows, page, total_pages = build_history_page(
+        items, settings.timezone, page, total, page_size
+    )
+    rows = [
+        [InlineKeyboardButton(
+            text=label, callback_data=f"history:detail:{transaction_id}:{page}"
+        )]
+        for label, transaction_id in button_rows
+    ]
+    navigation = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton(
+            text="‹ Previous", callback_data=f"history:page:{page - 1}"
+        ))
+    if page + 1 < total_pages:
+        navigation.append(InlineKeyboardButton(
+            text="Next ›", callback_data=f"history:page:{page + 1}"
+        ))
+    if navigation:
+        rows.append(navigation)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+    if edit:
+        await target.edit_text(body, reply_markup=keyboard)
+    else:
+        await target.answer(body, reply_markup=keyboard or main_menu())
+
+
 @router.message(Command("history"))
 @router.message(F.text == "📋 မှတ်တမ်း")
-async def history(message: Message, session):
-    items = await get_user_transactions(session, uid(message), 20)
-    if not items:
-        await message.answer("မှတ်တမ်း မရှိသေးပါ။")
+async def history(message: Message, session, settings):
+    await render_history_page(message, session, settings, uid(message), 0)
+
+
+@router.callback_query(F.data.startswith("history:page:"))
+async def history_page_callback(callback: CallbackQuery, session, settings):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer()
         return
-    lines = ["📋 နောက်ဆုံးမှတ်တမ်းများ"]
-    for item in items:
-        label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
-        lines.append(f"#{item.id} | {label} | {item.amount:,.2f} {item.currency} | {item.category}")
-    lines.append("\nပြင်ရန်: /edit ID\nဖျက်ရန်: /delete ID")
-    await message.answer("\n".join(lines))
+    try:
+        page = int(callback.data.rsplit(":", 1)[1])
+    except (ValueError, IndexError):
+        await callback.answer("မမှန်ကန်သော စာမျက်နှာ။", show_alert=True)
+        return
+    await render_history_page(callback.message, session, settings, callback.from_user.id, page, edit=True)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("history:detail:"))
+async def history_detail_callback(callback: CallbackQuery, session):
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer()
+        return
+    try:
+        _, _, transaction_id, page = callback.data.split(":")
+        item = await get_transaction(session, callback.from_user.id, int(transaction_id))
+        page = max(0, int(page))
+    except (ValueError, TypeError):
+        item = None
+        page = 0
+    if item is None:
+        await callback.answer("ဒီမှတ်တမ်းကို မတွေ့ပါ။", show_alert=True)
+        return
+    label = "အသုံးစရိတ်" if item.kind == "expense" else "ဝင်ငွေ"
+    body = (
+        f"🧾 မှတ်တမ်းအသေးစိတ် · #{item.id}\n"
+        f"အမျိုးအစား: {label}\nပမာဏ: {item.amount:,.2f} {item.currency}\n"
+        f"Category: {item.category}\nမှတ်ချက်: {item.note or 'မရှိ'}\n\n"
+        f"ပြင်ရန်: /edit {item.id}\nဖျက်ရန်: /delete {item.id}"
+    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="‹ မှတ်တမ်းသို့ပြန်", callback_data=f"history:page:{page}")
+    ]])
+    await callback.message.edit_text(body, reply_markup=keyboard)
+    await callback.answer()
 
 
 @router.message(Command("edit"))
@@ -570,7 +674,7 @@ async def transaction_confirmation(callback: CallbackQuery, session, state: FSMC
     try:
         item = await add_transaction(
             session, callback.from_user.id, data["kind"], parse_amount(data["amount"]),
-            data["currency"], data["category"], data.get("note", ""),
+            data["currency"], data["category"], data.get("note", ""), data.get("wallet_id"),
         )
     except (ValueError, KeyError):
         await state.clear()

@@ -4,6 +4,7 @@ from aiogram.fsm.state import State, StatesGroup
 class AddTransaction(StatesGroup):
     amount = State()
     currency = State()
+    wallet = State()
     category = State()
     note = State()
 

@@ -2,9 +2,9 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/button-first-ui, feature/complete-roadmap, feature/history-ui, feature/history-pagination]
   pull_request:
-    branches: [main]
+    branches: [main, feature/complete-roadmap, feature/button-first-ui]
 
 jobs:
   test:
@@ -37,6 +37,17 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Compile Python files
         run: python -m compileall -q app tests
+      - name: Import application entrypoint
+        run: python -c "import app.__main__"
+      - name: Validate Redis event isolation lifecycle
+        run: |
+          python - <<'PY'
+          import asyncio
+          from aiogram.fsm.storage.redis import RedisEventIsolation
+          isolation = RedisEventIsolation.from_url("redis://localhost:6379/15")
+          assert callable(getattr(isolation, "close", None))
+          asyncio.run(isolation.close())
+          PY
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Validate Alembic migrations against PostgreSQL
@@ -45,11 +56,39 @@ jobs:
         run: |
           alembic upgrade head
           alembic current
+      - name: Validate upgrade from pre-wallet schema
+        env:
+          PGPASSWORD: test_password
+        run: |
+          createdb -h localhost -U expense_app expense_legacy_test
+          DATABASE_URL=postgresql+psycopg://expense_app:test_password@localhost:5432/expense_legacy_test alembic upgrade 0003_monthly_report_dedupe
+          psql -h localhost -U expense_app -d expense_legacy_test -v ON_ERROR_STOP=1 -c "INSERT INTO users(id, first_name) VALUES (123456789, 'Migration Test'); INSERT INTO transactions(user_id, kind, amount, currency, category, note) VALUES (123456789, 'expense', 123, 'MMK', 'Migration Test', 'preserve-me');"
+          psql -h localhost -U expense_app -d expense_legacy_test -v ON_ERROR_STOP=1 -c "ALTER TABLE transactions DROP CONSTRAINT IF EXISTS fk_transactions_wallet_id_wallets; DROP INDEX IF EXISTS ix_transactions_wallet_id; ALTER TABLE transactions DROP COLUMN IF EXISTS wallet_id;"
+          DATABASE_URL=postgresql+psycopg://expense_app:test_password@localhost:5432/expense_legacy_test alembic upgrade head
+          psql -h localhost -U expense_app -d expense_legacy_test -v ON_ERROR_STOP=1 -c "SELECT wallet_id FROM transactions LIMIT 0;"
+          psql -h localhost -U expense_app -d expense_legacy_test -Atqc "SELECT count(*) FROM transactions WHERE note='preserve-me';" | grep -qx '1'
       - name: Validate backup script syntax
         run: for script in scripts/*.sh; do bash -n "$script"; done
       - name: Validate Docker Compose configuration
         run: |
           cp .env.example .env
           docker compose config --quiet
+      - name: Validate fresh-database backup restore
+        run: |
+          mkdir -p backups
+          docker compose up -d db
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" restore_source'
+          docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d restore_source -c "CREATE TABLE restore_probe (id integer PRIMARY KEY, value text NOT NULL);" -c "INSERT INTO restore_probe VALUES (1, \$\$restore-ok\$\$);"'
+          docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" restore_source' | gzip -9 > backups/ci_restore_probe.sql.gz
+          bash scripts/restore_database.sh backups/ci_restore_probe.sql.gz
+          docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "SELECT value FROM restore_probe WHERE id=1"' | grep -qx 'restore-ok'
+          rm -f backups/ci_restore_probe.sql.gz
+          docker compose down
       - name: Build production Docker image
         run: docker build --tag family-expense-tracker:ci .

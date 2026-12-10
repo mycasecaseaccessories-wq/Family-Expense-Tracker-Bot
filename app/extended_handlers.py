@@ -6,7 +6,8 @@ from aiogram.types import Message, BufferedInputFile
 from sqlalchemy import select
 from app.db import Transaction
 from app.extended_db import Wallet, WalletTransfer, RecurringSchedule, Debt, DebtPayment, Receipt, UserPreference, Entitlement, PlanPrice
-from app.services import parse_amount, excel_file, register_user
+from app.plans import has_feature, effective_plan
+from app.services import parse_amount, excel_file, register_user, get_wallet_balances, get_wallet_balance
 from app.scheduling import next_run_at
 router=Router()
 router.message.filter(F.chat.type=="private")
@@ -15,14 +16,27 @@ router.message.filter(F.chat.type=="private")
 async def ensure_extended_user(handler, event, data):
  if event.from_user:
   await register_user(data["session"], event.from_user.id, event.from_user.first_name or "")
+  raw = (event.text or "").strip()
+  feature = None
+  if event.photo or raw.startswith("/receipts"): feature = "receipts"
+  elif raw.startswith(("/wallets", "/wallet_create", "/transfer")): feature = "wallets"
+  elif raw.startswith(("/recurring",)): feature = "recurring"
+  elif raw.startswith("/debt"): feature = "debt"
+  elif raw.startswith("/export_range"): feature = "analytics"
+  elif raw.startswith("/report_schedule"): feature = "scheduled_reports"
+  if feature and event.from_user.id not in data["settings"].admin_user_ids:
+   entitlement = await data["session"].get(Entitlement, event.from_user.id)
+   if not has_feature(entitlement, feature):
+    await event.answer("ဤလုပ်ဆောင်ချက်ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
+    return None
  return await handler(event, data)
 
 def uid(m): return m.from_user.id
 
 @router.message(Command("wallets"))
 async def wallets(m:Message,session):
- rows=list(await session.scalars(select(Wallet).where(Wallet.user_id==uid(m)).order_by(Wallet.id)))
- await m.answer("👛 Wallet များ (Opening Balance သာ)\n"+("\n".join(f"#{w.id} {w.name} — စတင်လက်ကျန် {w.opening_balance:,.2f} {w.currency}" for w in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /wallet_create Cash MMK 0\nမှတ်ချက်: Transfer များကို သီးခြားမှတ်တမ်းတင်ထားပြီး လက်ကျန်ငွေကို အလိုအလျောက် reconcile မလုပ်သေးပါ။")
+ rows=await get_wallet_balances(session,uid(m))
+ await m.answer("👛 Wallet များ (Opening Balance + linked transactions + transfers)\n"+("\n".join(f"#{w.id} {w.name} — လက်ကျန် {balance:,.2f} {w.currency}" for w,balance in rows) if rows else "မရှိသေးပါ") +"\nအသစ်: /wallet_create Cash MMK 0")
 
 @router.message(Command("wallet_create"))
 async def wallet_create(m:Message,session):
@@ -49,6 +63,9 @@ async def transfer(m:Message,session):
  b=await session.scalar(select(Wallet).where(Wallet.id==int(p[2]),Wallet.user_id==uid(m)))
  if not a or not b or a.id==b.id or a.currency!=b.currency:
   await m.answer("Wallet နှစ်ခုလုံး သင့်ပိုင်ဖြစ်ပြီး Currency တူရပါမယ်။"); return
+ balance=await get_wallet_balance(session,uid(m),a.id)
+ if balance is None or amount>balance:
+  await m.answer(f"လက်ကျန်ငွေ မလုံလောက်ပါ။ လက်ရှိလက်ကျန် {balance or Decimal('0'):,.2f} {a.currency}"); return
  session.add(WalletTransfer(user_id=uid(m),from_wallet_id=a.id,to_wallet_id=b.id,amount=amount,currency=a.currency,note=p[4] if len(p)>4 else ""))
  await session.commit(); await m.answer("✅ Wallet Transfer မှတ်တမ်းတင်ပြီးပါပြီ။")
 
@@ -136,7 +153,7 @@ async def report_schedule(m:Message,session):
 async def myplan(m:Message,session):
  ent=await session.get(Entitlement,uid(m))
  if not ent: await m.answer("လက်ရှိ Plan: FREE"); return
- await m.answer(f"Plan: {ent.plan.upper()}\nExpiry: {ent.expires_at or 'Lifetime / မကုန်ဆုံး'}")
+ await m.answer(f"Plan: {effective_plan(ent).upper()}\nExpiry: {ent.expires_at or 'Lifetime / မကုန်ဆုံး'}")
 
 @router.message(Command("admin"))
 async def admin_panel(m:Message,session,settings):
@@ -151,8 +168,12 @@ async def grant(m:Message,session,settings):
  p=(m.text or "").split()
  if len(p)!=4 or not p[1].isdigit() or p[2] not in ("plus","lifetime","free") or (p[2]!="lifetime" and not p[3].isdigit()):
   await m.answer("အသုံးပြုပုံ: /grant USER_ID plus 30 သို့မဟုတ် /grant USER_ID lifetime 0"); return
+ target_user=int(p[1])
+ if p[2]=="plus" and int(p[3])<1:
+  await m.answer("Plus သက်တမ်းသည် အနည်းဆုံး ၁ ရက် ဖြစ်ရပါမယ်။"); return
  expires=None if p[2] in ("lifetime","free") else datetime.now(timezone.utc)+timedelta(days=int(p[3]))
- ent=await session.get(Entitlement,int(p[1]))
+ await register_user(session,target_user,"Telegram User")
+ ent=await session.get(Entitlement,target_user)
  if ent is None: ent=Entitlement(user_id=int(p[1])); session.add(ent)
  ent.plan=p[2]; ent.expires_at=expires; ent.granted_by=uid(m); await session.commit()
  await m.answer("✅ Entitlement update ပြီးပါပြီ။")
