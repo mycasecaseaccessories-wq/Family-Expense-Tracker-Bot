@@ -109,7 +109,7 @@ async def create_invite(session, user_id):
     ) or 0
     if pending_count >= 5:
         raise ValueError("အသုံးပြုနိုင်သော Invite Code 5 ခု ရှိပြီးသားပါ။")
-    code = secrets.token_hex(4).upper()
+    code = secrets.token_hex(6).upper()
     invite = FamilyInvite(
         family_id=family.id,
         token_hash=_hash_invite(code),
@@ -123,8 +123,8 @@ async def create_invite(session, user_id):
 
 async def join_family(session, user_id, code):
     normalized = (code or "").strip().upper()
-    if len(normalized) != 8 or any(ch not in "0123456789ABCDEF" for ch in normalized):
-        raise ValueError("Invite Code သည် စာလုံး/နံပါတ် 8 လုံး ဖြစ်ရပါမည်။")
+    if len(normalized) != 12 or any(ch not in "0123456789ABCDEF" for ch in normalized):
+        raise ValueError("Invite Code သည် Hex စာလုံး/နံပါတ် 12 လုံး ဖြစ်ရပါမည်။")
     await session.scalar(
         select(User.id).where(User.id == user_id).with_for_update()
     )
