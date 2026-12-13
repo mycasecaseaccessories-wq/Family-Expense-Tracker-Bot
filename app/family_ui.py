@@ -75,13 +75,13 @@ async def _show_family(message, session, user_id):
 
     members = await list_family_members(session, family.id)
     if not entitled:
+        locked_buttons = [[("💎 Plans & Membership", "family:plans")]]
+        if member.role != "owner":
+            locked_buttons.append([("🚪 Leave Workspace", "family:leave")])
         await message.answer(
             f"🔒 {family.name} — Family Workspace ကို ယာယီ Lock လုပ်ထားပါသည်။\\n"
             "Owner ၏ Family Plan သက်တမ်းကုန်ဆုံးနေသောကြောင့် Shared Data ကို ဖွင့်မရသေးပါ။",
-            reply_markup=_inline([
-                [("💎 Plans & Membership", "family:plans")],
-                [("🚪 Leave Workspace", "family:leave")],
-            ]),
+            reply_markup=_inline(locked_buttons),
         )
         return
 
