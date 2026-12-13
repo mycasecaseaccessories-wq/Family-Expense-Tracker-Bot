@@ -81,3 +81,21 @@ class FamilyTransaction(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
+
+
+class FamilyBudget(Base):
+    __tablename__ = "family_budgets"
+    __table_args__ = (
+        UniqueConstraint("family_id", "currency", "period", name="uq_family_budget_currency_period"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    family_id: Mapped[int] = mapped_column(
+        ForeignKey("family_groups.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    period: Mapped[str] = mapped_column(String(8), nullable=False)
+    limit_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
