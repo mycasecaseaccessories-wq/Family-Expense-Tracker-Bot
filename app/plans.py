@@ -19,7 +19,7 @@ def effective_plan(entitlement, now=None):
         if expiry <= now:
             return "free"
     plan = (entitlement.plan or "free").lower()
-    return plan if plan in KNOWN_PLANS else "free"
+    return plan if plan else "free"
 
 
 def has_feature(entitlement, feature, now=None):
