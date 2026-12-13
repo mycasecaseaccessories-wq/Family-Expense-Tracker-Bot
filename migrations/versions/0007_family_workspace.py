@@ -60,9 +60,15 @@ def upgrade():
     op.create_index("ix_family_transactions_family_id", "family_transactions", ["family_id"])
     op.create_index("ix_family_transactions_created_by_user_id", "family_transactions", ["created_by_user_id"])
     op.create_index("ix_family_transactions_created_at", "family_transactions", ["created_at"])
+    op.execute(
+        "UPDATE membership_plans SET description = 'Shared household budget and transaction workspace' WHERE code = 'family'"
+    )
 
 
 def downgrade():
+    op.execute(
+        "UPDATE membership_plans SET description = 'Shared family workspace (feature rollout pending)' WHERE code = 'family'"
+    )
     op.drop_index("ix_family_transactions_created_at", table_name="family_transactions")
     op.drop_index("ix_family_transactions_created_by_user_id", table_name="family_transactions")
     op.drop_index("ix_family_transactions_family_id", table_name="family_transactions")
