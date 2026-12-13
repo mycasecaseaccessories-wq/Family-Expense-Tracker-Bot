@@ -1016,14 +1016,69 @@ async def admin_home(c: CallbackQuery, settings, session):
 async def admin_plans(c: CallbackQuery, settings, session):
     if uid(c) not in settings.admin_user_ids:
         await c.answer("Admin only", show_alert=True); return
-    rows = list(await session.scalars(select(MembershipPlan).order_by(MembershipPlan.sort_order)))
+    rows = list(await session.scalars(select(MembershipPlan).order_by(MembershipPlan.sort_order, MembershipPlan.code)))
     lines = ["📦 Membership Plan Catalog"]
     buttons = []
     for row in rows:
         lines.append(f"• {row.name} ({row.code}) — {'Active' if row.active else 'Inactive'}")
-        buttons.append([(f"{'ပိတ်ရန်' if row.active else 'ဖွင့်ရန်'}: {row.name}", f"admin:plantoggle:{row.code}")])
-    await c.message.answer("\n".join(lines), reply_markup=inline(buttons + [[("⬅️ Admin Dashboard", "admin:home")]]))
+        buttons.append([(f"✏️ {row.name}", f"admin:planedit:{row.code}"),
+                        (f"{'ပိတ်ရန်' if row.active else 'ဖွင့်ရန်'}", f"admin:plantoggle:{row.code}")])
+    buttons += [[("➕ Create Plan", "admin:plancreate")],
+                [("⬅️ Admin Dashboard", "admin:home")]]
+    await c.message.answer("\\n".join(lines), reply_markup=inline(buttons))
     await c.answer()
+
+
+@router.callback_query(F.data == "admin:plancreate")
+async def admin_plan_create_start(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    await state.clear()
+    await ask(c.message, state, "Plan code ထည့်ပါ။ (ဥပမာ: student)", Flow.admin_plan_code)
+    await c.answer()
+
+
+@router.message(Flow.admin_plan_code)
+async def admin_plan_create_code(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    code = (m.text or "").strip().lower()
+    import re
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", code) or code in {"free", "plus", "pro", "family"}:
+        await m.answer("Code ကို အင်္ဂလိပ်စာလုံးနဲ့ စပြီး 2-32 လုံး ထည့်ပါ။ ရှိပြီးသား Plan Code မသုံးပါနဲ့။"); return
+    exists = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code))
+    if exists:
+        await m.answer("ဒီ Plan Code ရှိပြီးသားပါ။"); return
+    await state.update_data(new_plan_code=code)
+    await ask(m, state, "Plan အမည် ထည့်ပါ။", Flow.admin_plan_name)
+
+
+@router.message(Flow.admin_plan_name)
+async def admin_plan_create_name(m: Message, state: FSMContext, settings):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    name = (m.text or "").strip()
+    if not name or len(name) > 64:
+        await m.answer("Plan အမည် 1-64 လုံး ထည့်ပါ။"); return
+    await state.update_data(new_plan_name=name)
+    await ask(m, state, "Plan Description ထည့်ပါ။", Flow.admin_plan_description)
+
+
+@router.message(Flow.admin_plan_description)
+async def admin_plan_create_description(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    description = (m.text or "").strip()
+    if len(description) > 500:
+        await m.answer("Description ကို 500 လုံးအောက် ထည့်ပါ။"); return
+    data = await state.get_data()
+    row = MembershipPlan(code=data["new_plan_code"], name=data["new_plan_name"],
+                         description=description, features={}, active=True,
+                         sort_order=10)
+    session.add(row)
+    await session.commit()
+    await state.clear()
+    await m.answer(f"✅ Plan {row.name} ဖန်တီးပြီးပါပြီ။ ဈေးနှုန်းနဲ့ Feature များကို Admin မှ ဆက်လက်သတ်မှတ်နိုင်ပါသည်။", reply_markup=menu(True))
 
 
 @router.callback_query(F.data.startswith("admin:plantoggle:"))
