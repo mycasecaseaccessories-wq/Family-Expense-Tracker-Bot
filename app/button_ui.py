@@ -882,13 +882,49 @@ async def admin_button_entry(m: Message):
 async def admin_home(c: CallbackQuery, settings, session):
     if uid(c) not in settings.admin_user_ids:
         await c.answer("Admin only", show_alert=True); return
-    ents = list(await session.scalars(select(Entitlement).order_by(Entitlement.updated_at.desc()).limit(10)))
-    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True))))
-    await c.message.answer(f"🛠 Admin Panel\nRecent entitlements: {len(ents)}\nActive prices: {len(prices)}", reply_markup=inline([
-        [("💲 Set Plan Price", "admin:price"), ("🎟 Grant Plan", "admin:grant")],
-        [("⬅️ Main Menu", "nav:home")],
-    ]))
+    total_users = await session.scalar(select(func.count()).select_from(User)) or 0
+    paid_users = await session.scalar(select(func.count()).select_from(Entitlement).where(Entitlement.plan.in_(("plus", "pro", "family")))) or 0
+    active_plans = await session.scalar(select(func.count()).select_from(MembershipPlan).where(MembershipPlan.active.is_(True))) or 0
+    active_prices = await session.scalar(select(func.count()).select_from(PlanPrice).where(PlanPrice.active.is_(True))) or 0
+    await c.message.answer(
+        f"🛠 Admin Dashboard\nTotal Users: {total_users}\nPaid Memberships: {paid_users}\nActive Plans: {active_plans}\nActive Prices: {active_prices}",
+        reply_markup=inline([
+            [("💲 Set Plan Price", "admin:price"), ("🎟 Grant Plan", "admin:grant")],
+            [("📦 Plan Catalog", "admin:plans")],
+            [("⬅️ Main Menu", "nav:home")],
+        ])
+    )
     await c.answer()
+
+
+@router.callback_query(F.data == "admin:plans")
+async def admin_plans(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    rows = list(await session.scalars(select(MembershipPlan).order_by(MembershipPlan.sort_order)))
+    lines = ["📦 Membership Plan Catalog"]
+    buttons = []
+    for row in rows:
+        lines.append(f"• {row.name} ({row.code}) — {'Active' if row.active else 'Inactive'}")
+        buttons.append([(f"{'ပိတ်ရန်' if row.active else 'ဖွင့်ရန်'}: {row.name}", f"admin:plantoggle:{row.code}")])
+    await c.message.answer("\n".join(lines), reply_markup=inline(buttons + [[("⬅️ Admin Dashboard", "admin:home")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:plantoggle:"))
+async def admin_plan_toggle(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    code = c.data.rsplit(":", 1)[1]
+    row = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code))
+    if row is None:
+        await c.answer("Plan မတွေ့ပါ။", show_alert=True); return
+    if row.code == "free":
+        await c.answer("Free Plan ကို ပိတ်၍မရပါ။", show_alert=True); return
+    row.active = not row.active
+    await session.commit()
+    await c.answer("Plan အခြေအနေ ပြောင်းပြီးပါပြီ။")
+    await admin_plans(c, settings, session)
 
 
 @router.callback_query(F.data == "admin:price")
@@ -958,11 +994,9 @@ async def admin_grant_user(m: Message, state: FSMContext, settings):
 async def admin_grant_plan(c: CallbackQuery, state: FSMContext, settings, session):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     plan = c.data.split(":")[1]
-    if plan not in ("free", "plus", "lifetime"): await c.answer("Invalid", show_alert=True); return
+    if plan not in ("free", "plus", "pro", "family"): await c.answer("Invalid", show_alert=True); return
     await state.update_data(plan=plan)
-    if plan == "lifetime":
-        await finish_grant(c.message, state, c.from_user.id, None, session)
-    elif plan == "free":
+    if plan == "free":
         await finish_grant(c.message, state, c.from_user.id, None, session)
     else:
         await ask(c.message, state, "Plus သက်တမ်းရက် အရေအတွက်ထည့်ပါ။", Flow.grant_days)
