@@ -1,18 +1,19 @@
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
+from uuid import uuid4
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.types import (
-    Message, CallbackQuery, KeyboardButton, ReplyKeyboardMarkup,
+    Message, CallbackQuery, PreCheckoutQuery, LabeledPrice, KeyboardButton, ReplyKeyboardMarkup,
     InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
 )
 from sqlalchemy import select, func
 from app.db import Category, Transaction, SavingsGoal, User
 from app.extended_db import (
     Wallet, WalletTransfer, Debt, DebtPayment, RecurringSchedule, Receipt,
-    UserPreference, Entitlement, PlanPrice, MembershipPlan,
+    UserPreference, Entitlement, PlanPrice, MembershipPlan, MembershipOrder,
 )
 from app.services import (
     parse_amount, set_budget, get_user_budgets, budget_progress,
@@ -167,7 +168,7 @@ def plan_keyboard():
     ])
 
 def pick_currency(prefix):
-    return inline([[("MMK", f"{prefix}:MMK"), ("THB", f"{prefix}:THB")],
+    return inline([[("MMK", f"{prefix}:MMK"), ("THB", f"{prefix}:THB"), ("⭐ Stars", f"{prefix}:XTR")],
                    [("❌ Cancel", "flow:cancel")]])
 
 
@@ -213,24 +214,122 @@ async def flow_cancel(c: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("plan:"))
 async def plan_action(c: CallbackQuery, session, settings):
-    parts = c.data.split(":")
-    action = parts[1] if len(parts) > 1 else ""
+    action = c.data.split(":", 1)[1]
     ent = await session.get(Entitlement, uid(c))
     if action == "current":
-        body = f"လက်ရှိ Plan: {effective_plan(ent).upper()}\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
+        body = f"လက်ရှိ Plan: {effective_plan(ent).upper()}\\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
+        await c.message.answer(body, reply_markup=plan_keyboard())
+        await c.answer()
+        return
+    plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == action, MembershipPlan.active.is_(True)))
+    if plan is None:
+        await c.answer("Plan မတွေ့ပါ သို့မဟုတ် ပိတ်ထားပါတယ်။", show_alert=True); return
+    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.plan == plan.code, PlanPrice.active.is_(True)).order_by(PlanPrice.term, PlanPrice.currency)))
+    stars = [p for p in prices if p.currency == "XTR" and p.term in {"1", "3", "6", "12"}]
+    body = f"{plan.name.upper()}\\n{plan.description or ''}"
+    if prices:
+        body += "\\n\\nဈေးနှုန်း:\\n" + "\\n".join(f"{p.term} လ: {p.amount:,.0f} {p.currency}" for p in prices)
     else:
-        plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == action, MembershipPlan.active.is_(True)))
-        if plan is None:
-            await c.answer("Plan မတွေ့ပါ သို့မဟုတ် ပိတ်ထားပါတယ်။", show_alert=True); return
-        prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.plan == plan.code, PlanPrice.active.is_(True)).order_by(PlanPrice.term, PlanPrice.currency)))
-        body = f"{plan.name.upper()}\n{plan.description or ''}"
-        if prices:
-            body += "\n\nဈေးနှုန်း:\n" + "\n".join(f"{p.term}: {p.amount:,.2f} {p.currency}" for p in prices)
-        else:
-            body += "\n\nဈေးနှုန်း မသတ်မှတ်ရသေးပါ။"
-        body += "\n\nMembership purchase flow ကို မဖွင့်ရသေးပါ။"
-    await c.message.answer(body, reply_markup=plan_keyboard())
+        body += "\\n\\nဈေးနှုန်း မသတ်မှတ်ရသေးပါ။"
+    buttons = [[(f"{p.term} လ — ⭐ {int(p.amount)} Stars", f"planbuy:{plan.code}:{p.term}")] for p in stars]
+    if not stars:
+        body += "\\n\\nTelegram Stars ဈေးနှုန်းကို Admin က သတ်မှတ်ပြီးမှ ဝယ်ယူနိုင်ပါမည်။"
+    buttons += [[("⬅️ Plans", "plan:back")]]
+    await c.message.answer(body, reply_markup=inline(buttons))
     await c.answer()
+
+
+@router.callback_query(F.data == "plan:back")
+async def plan_back(c: CallbackQuery):
+    await c.message.answer("💎 Membership Plans", reply_markup=plan_keyboard())
+    await c.answer()
+
+
+def add_months(value, months):
+    month_index = value.month - 1 + months
+    year = value.year + month_index // 12
+    month = month_index % 12 + 1
+    import calendar
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
+
+
+@router.callback_query(F.data.startswith("planbuy:"))
+async def plan_buy_stars(c: CallbackQuery, session, settings):
+    parts = c.data.split(":")
+    if len(parts) != 3:
+        await c.answer("ဝယ်ယူမှုအချက်အလက် မမှန်ပါ။", show_alert=True); return
+    _, code, term = parts
+    if term not in {"1", "3", "6", "12"}:
+        await c.answer("သက်တမ်း မမှန်ပါ။", show_alert=True); return
+    plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code, MembershipPlan.active.is_(True)))
+    price = await session.scalar(select(PlanPrice).where(PlanPrice.plan == code, PlanPrice.term == term, PlanPrice.currency == "XTR", PlanPrice.active.is_(True)))
+    if plan is None or price is None:
+        await c.answer("Plan သို့မဟုတ် Stars ဈေးနှုန်း မရရှိသေးပါ။", show_alert=True); return
+    amount = int(price.amount)
+    if amount <= 0 or Decimal(amount) != Decimal(price.amount):
+        await c.answer("Stars ဈေးနှုန်းသည် အပေါင်းကိန်းပြည့် ဖြစ်ရပါမည်။", show_alert=True); return
+    payload = f"fetb:{uid(c)}:{code}:{term}:{uuid4().hex[:12]}"
+    order = MembershipOrder(user_id=uid(c), plan_code=code, term=term, currency="XTR", amount=amount, payload=payload, status="pending")
+    session.add(order)
+    await session.commit()
+    await c.bot.send_invoice(
+        chat_id=uid(c),
+        title=f"{plan.name} Membership",
+        description=f"{term} month(s) Family Expense Tracker subscription",
+        payload=payload,
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"{plan.name} — {term} month(s)", amount=amount)],
+    )
+    await c.answer("Invoice ပို့ပြီးပါပြီ။")
+
+
+@router.pre_checkout_query()
+async def membership_pre_checkout(query: PreCheckoutQuery, session):
+    order = await session.scalar(select(MembershipOrder).where(MembershipOrder.payload == query.invoice_payload, MembershipOrder.user_id == query.from_user.id))
+    if order is None or order.status != "pending" or query.currency != "XTR" or query.total_amount != order.amount:
+        await query.answer(ok=False, error_message="ဤဝယ်ယူမှု မမှန်ကန်ပါ။ Plan ကို ပြန်ရွေးချယ်ပါ။")
+        return
+    await query.answer(ok=True)
+
+
+@router.message(F.successful_payment)
+async def membership_successful_payment(message: Message, session):
+    payment = message.successful_payment
+    order = await session.scalar(select(MembershipOrder).where(MembershipOrder.payload == payment.invoice_payload, MembershipOrder.user_id == uid(message)))
+    if order is None:
+        await message.answer("Payment ရရှိကြောင်း တွေ့ရှိသော်လည်း Order မတွေ့ပါ။ Admin ကို ဆက်သွယ်ပါ။")
+        return
+    if order.status == "paid":
+        await message.answer("ဤ Payment ကို အရင်က အတည်ပြုပြီးပါပြီ။")
+        return
+    if payment.currency != "XTR" or payment.total_amount != order.amount:
+        await message.answer("Payment အချက်အလက် မကိုက်ညီပါ။ Admin ကို ဆက်သွယ်ပါ။")
+        return
+    plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == order.plan_code, MembershipPlan.active.is_(True)))
+    if plan is None:
+        order.status = "review"
+        await session.commit()
+        await message.answer("Plan ကို ယာယီပိတ်ထားသောကြောင့် Admin စစ်ဆေးရန် လိုအပ်ပါသည်။")
+        return
+    now = datetime.now(timezone.utc)
+    ent = await session.get(Entitlement, uid(message))
+    start = now
+    if ent and ent.expires_at:
+        expiry = ent.expires_at if ent.expires_at.tzinfo else ent.expires_at.replace(tzinfo=timezone.utc)
+        if expiry > now:
+            start = expiry
+    if ent is None:
+        ent = Entitlement(user_id=uid(message))
+        session.add(ent)
+    ent.plan = order.plan_code
+    ent.expires_at = add_months(start, int(order.term))
+    order.status = "paid"
+    order.telegram_payment_charge_id = payment.telegram_payment_charge_id
+    order.paid_at = now
+    await session.commit()
+    await message.answer(f"✅ Payment အောင်မြင်ပါပြီ။\\nPlan: {plan.name}\\nသက်တမ်း: {order.term} လ\\nကုန်ဆုံးမည့်ရက်: {ent.expires_at:%Y-%m-%d}", reply_markup=menu())
 
 @router.callback_query(F.data.startswith("txwallet:"))
 async def transaction_wallet_select(c: CallbackQuery, state: FSMContext, session):
