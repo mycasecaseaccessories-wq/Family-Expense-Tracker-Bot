@@ -2,9 +2,9 @@ name: tests
 
 on:
   push:
-    branches: [main, feature/button-first-ui, feature/complete-roadmap, feature/history-ui, feature/history-pagination, feature/membership-admin-phase-a]
+    branches: [main, feature/button-first-ui, feature/complete-roadmap, feature/history-ui, feature/history-pagination, feature/membership-admin-phase-a, feature/family-shared-workspace-phase-b]
   pull_request:
-    branches: [main, feature/complete-roadmap, feature/button-first-ui]
+    branches: [main, feature/complete-roadmap, feature/button-first-ui, feature/membership-admin-phase-a]
 
 jobs:
   test:
