@@ -130,14 +130,17 @@ class Flow(StatesGroup):
     grant_plan = State()
     grant_days = State()
     export_range = State()
+    admin_plan_code = State()
+    admin_plan_name = State()
+    admin_plan_description = State()
 
 
 def uid(event):
     return event.from_user.id
 
 
-def menu():
-    return ReplyKeyboardMarkup(keyboard=[
+def menu(is_admin=False):
+    rows = [
         [KeyboardButton(text="➕ အသုံးစရိတ်"), KeyboardButton(text="💰 ဝင်ငွေ")],
         [KeyboardButton(text="📅 ဒီနေ့စာရင်း"), KeyboardButton(text="🗓 လစဉ်စာရင်း")],
         [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="📈 Dashboard")],
@@ -146,7 +149,10 @@ def menu():
         [KeyboardButton(text="🔁 Recurring"), KeyboardButton(text="🧾 Receipts")],
         [KeyboardButton(text="🎯 Budget & Savings"), KeyboardButton(text="🗂 Categories")],
         [KeyboardButton(text="💎 Plans & Membership"), KeyboardButton(text="⚙️ Settings")],
-    ], resize_keyboard=True, input_field_placeholder="Menu မှ ရွေးချယ်ပါ…")
+    ]
+    if is_admin:
+        rows.append([KeyboardButton(text="🛠 Admin Panel")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, input_field_placeholder="Menu မှ ရွေးချယ်ပါ…")
 
 
 def inline(rows):
@@ -199,9 +205,9 @@ async def plans_menu(m: Message, session, settings):
     await m.answer("\n".join(lines), reply_markup=inline(buttons))
 
 @router.callback_query(F.data == "nav:home")
-async def nav_home(c: CallbackQuery, state: FSMContext):
+async def nav_home(c: CallbackQuery, state: FSMContext, settings):
     await state.clear()
-    await c.message.answer("ပင်မ Menu", reply_markup=menu())
+    await c.message.answer("ပင်မ Menu", reply_markup=menu(uid(c) in settings.admin_user_ids))
     await c.answer()
 
 
@@ -973,8 +979,18 @@ async def history_buttons(m: Message, session):
 
 
 @router.message(F.text == "🛠 Admin Panel")
-async def admin_button_entry(m: Message):
-    await m.answer("Admin Panel ကို Plans & Membership ထဲမှ ဝင်ပါ။")
+async def admin_button_entry(m: Message, session, settings):
+    if uid(m) not in settings.admin_user_ids:
+        await m.answer("Admin only")
+        return
+    total_users = await session.scalar(select(func.count()).select_from(User)) or 0
+    paid_users = await session.scalar(select(func.count()).select_from(Entitlement).where(Entitlement.plan != "free")) or 0
+    active_plans = await session.scalar(select(func.count()).select_from(MembershipPlan).where(MembershipPlan.active.is_(True))) or 0
+    await m.answer(
+        f"🛠 Admin Dashboard\\nTotal Users: {total_users}\\nPaid Memberships: {paid_users}\\nActive Plans: {active_plans}",
+        reply_markup=inline([[("📦 Plan Catalog", "admin:plans"), ("💲 Set Plan Price", "admin:price")],
+                             [("🎟 Grant Plan", "admin:grant")]])
+    )
 
 
 @router.callback_query(F.data == "admin:home")
