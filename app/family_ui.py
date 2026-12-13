@@ -33,7 +33,7 @@ class FamilyFlow(StatesGroup):
     transaction_amount = State()
     transaction_currency = State()
     transaction_category = State()
-    transaction_note = State()
+    transaction_note = State()\n    budget_currency = State()\n    budget_period = State()\n    budget_amount = State()
 
 
 def _uid(event):
@@ -97,6 +97,7 @@ async def _show_family(message, session, user_id):
         lines.append(f"• {display} — {item.role}")
     buttons = [
         [("➕ Shared Transaction", "family:add"), ("📊 Recent Activity", "family:activity")],
+        [("💰 Shared Budget", "family:budget"), ("⚙️ Set Budget", "family:budgetset")],
     ]
     if member.role == "owner":
         buttons += [
@@ -298,6 +299,105 @@ async def family_activity(c: CallbackQuery, session):
         body = "\\n".join(lines)
     await c.message.answer(body, reply_markup=_inline([[("⬅️ Family Space", "family:home")]]))
     await c.answer()
+
+
+@router.callback_query(F.data == "family:budget")
+async def family_budget_view(c: CallbackQuery, session, settings):
+    try:
+        family, budgets = await get_family_budgets(session, _uid(c))
+    except PermissionError as exc:
+        await c.answer(str(exc), show_alert=True)
+        return
+    if not budgets:
+        body = f"{family.name} — Shared Budget မသတ်မှတ်ရသေးပါ။"
+    else:
+        lines = [f"💰 {family.name} — Shared Budgets"]
+        for budget in budgets:
+            spent = await get_family_budget_spend(
+                session, _uid(c), budget.currency, budget.period, settings.timezone
+            )
+            percent = min(100, float(spent / budget.limit_amount * 100))
+            lines.append(
+                f"• {budget.period.upper()} {budget.currency}: "
+                f"{spent:,.2f} / {budget.limit_amount:,.2f} ({percent:.1f}%)"
+            )
+        body = "\\n".join(lines)
+    await c.message.answer(
+        body,
+        reply_markup=_inline([[("⚙️ Set / Update Budget", "family:budgetset")], [("⬅️ Family Space", "family:home")]]),
+    )
+    await c.answer()
+
+
+@router.callback_query(F.data == "family:budgetset")
+async def family_budget_set_start(c: CallbackQuery, state: FSMContext, session):
+    family, member, entitled = await get_family_context(session, _uid(c))
+    if family is None or not entitled:
+        await c.answer("Active Family Workspace မရှိပါ။", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(FamilyFlow.budget_currency)
+    await c.message.answer("Shared Budget Currency ရွေးပါ။", reply_markup=_family_currency())
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("family:currency:"))
+async def family_transaction_currency(c: CallbackQuery, state: FSMContext):
+    currency = c.data.rsplit(":", 1)[1]
+    if currency not in {"MMK", "THB"}:
+        await c.answer("Currency မမှန်ပါ။", show_alert=True)
+        return
+    current_state = await state.get_state()
+    if current_state == FamilyFlow.budget_currency.state:
+        await state.update_data(budget_currency=currency)
+        await state.set_state(FamilyFlow.budget_period)
+        await c.message.answer(
+            "Budget Period ရွေးပါ။",
+            reply_markup=_inline([
+                [("Daily", "family:budgetperiod:daily"), ("Monthly", "family:budgetperiod:monthly")],
+                [("Cancel", "family:cancel")],
+            ]),
+        )
+        await c.answer()
+        return
+    await state.update_data(currency=currency)
+    await state.set_state(FamilyFlow.transaction_category)
+    await c.message.answer("Category အမည်ထည့်ပါ။")
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("family:budgetperiod:"))
+async def family_budget_period(c: CallbackQuery, state: FSMContext):
+    period = c.data.rsplit(":", 1)[1]
+    if period not in {"daily", "monthly"}:
+        await c.answer("Budget Period မမှန်ပါ။", show_alert=True)
+        return
+    await state.update_data(budget_period=period)
+    await state.set_state(FamilyFlow.budget_amount)
+    await c.message.answer("Shared Budget Limit ပမာဏ ထည့်ပါ။")
+    await c.answer()
+
+
+@router.message(FamilyFlow.budget_amount)
+async def family_budget_amount(m: Message, state: FSMContext, session):
+    try:
+        amount = parse_amount(m.text or "")
+    except ValueError as exc:
+        await m.answer(str(exc))
+        return
+    data = await state.get_data()
+    try:
+        row = await set_family_budget(
+            session, _uid(m), data["budget_currency"], data["budget_period"], amount
+        )
+    except (ValueError, PermissionError) as exc:
+        await m.answer(str(exc))
+        return
+    await state.clear()
+    await m.answer(
+        f"✅ {row.period.upper()} Family Budget: {row.limit_amount:,.2f} {row.currency}",
+        reply_markup=_inline([[("View Shared Budget", "family:budget")], [("Family Space", "family:home")]]),
+    )
 
 
 @router.callback_query(F.data == "family:members")
