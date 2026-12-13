@@ -150,7 +150,8 @@ def menu(is_admin=False):
         [KeyboardButton(text="👛 Wallets"), KeyboardButton(text="💳 Debt / Loan")],
         [KeyboardButton(text="🔁 Recurring"), KeyboardButton(text="🧾 Receipts")],
         [KeyboardButton(text="🎯 Budget & Savings"), KeyboardButton(text="🗂 Categories")],
-        [KeyboardButton(text="💎 Plans & Membership"), KeyboardButton(text="⚙️ Settings")],
+        [KeyboardButton(text="💎 Plans & Membership"), KeyboardButton(text="👨‍👩‍👧‍👦 Family Space")],
+        [KeyboardButton(text="⚙️ Settings")],
     ]
     if is_admin:
         rows.append([KeyboardButton(text="🛠 Admin Panel")])
