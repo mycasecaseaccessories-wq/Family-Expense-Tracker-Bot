@@ -91,9 +91,6 @@ async def create_invite(session, user_id):
     family = await session.scalar(
         select(FamilyGroup).where(FamilyGroup.id == family.id).with_for_update()
     )
-    family = await session.scalar(
-        select(FamilyGroup).where(FamilyGroup.id == family.id).with_for_update()
-    )
     active_count = await session.scalar(
         select(func.count()).select_from(FamilyMember).where(
             FamilyMember.family_id == family.id,
@@ -152,6 +149,9 @@ async def join_family(session, user_id, code):
     family = await session.get(FamilyGroup, invite.family_id)
     if family is None or not await has_family_entitlement(session, family.owner_user_id):
         raise PermissionError("Family Owner ၏ Family Plan သက်တမ်း မရှိတော့ပါ။")
+    family = await session.scalar(
+        select(FamilyGroup).where(FamilyGroup.id == family.id).with_for_update()
+    )
     active_count = await session.scalar(
         select(func.count()).select_from(FamilyMember).where(
             FamilyMember.family_id == family.id,
