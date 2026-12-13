@@ -7,6 +7,7 @@ from app.db import make_db
 from app.handlers import router
 from app.extended_handlers import router as extended_router
 from app.button_ui import router as button_router
+from app.family_ui import router as family_router
 from app.jobs import run_background_jobs
 from app.middleware import UserRateLimitMiddleware
 
@@ -32,6 +33,7 @@ async def main():
     dp.include_router(router)
     dp.include_router(extended_router)
     dp.include_router(button_router)
+    dp.include_router(family_router)
     worker = asyncio.create_task(run_background_jobs(bot, sessions, settings.timezone))
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
