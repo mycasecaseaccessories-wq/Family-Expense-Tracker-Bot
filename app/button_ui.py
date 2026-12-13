@@ -998,9 +998,76 @@ async def admin_button_entry(m: Message, session, settings):
     await m.answer(
         f"🛠 Admin Dashboard\\nTotal Users: {total_users}\\nPaid Memberships: {paid_users}\\nActive Plans: {active_plans}",
         reply_markup=inline([[("📦 Plan Catalog", "admin:plans"), ("💲 Set Plan Price", "admin:price")],
-                             [("🎟 Grant Plan", "admin:grant")]])
+                             [("🎟 Grant Plan", "admin:grant")],
+                             [("👥 Users", "admin:users"), ("💳 Payments", "admin:payments")]])
     )
 
+
+
+@router.callback_query(F.data == "admin:users")
+async def admin_users(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    total = await session.scalar(select(func.count()).select_from(User)) or 0
+    rows = list(await session.scalars(select(User).order_by(User.created_at.desc()).limit(10)))
+    lines = [f"👥 User Management — {total} users", ""]
+    for user in rows:
+        ent = await session.get(Entitlement, user.id)
+        plan = effective_plan(ent)
+        lines.append(f"• {user.first_name or 'User'} — {user.id} — {plan.upper()}")
+    await c.message.answer("\\n".join(lines), reply_markup=inline([
+        [("🔎 Search User by Telegram ID", "admin:usersearch")],
+        [("⬅️ Admin Dashboard", "admin:home")],
+    ]))
+    await c.answer()
+
+
+@router.callback_query(F.data == "admin:usersearch")
+async def admin_user_search_start(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    await state.clear()
+    await ask(c.message, state, "ရှာဖွေမည့် User ၏ Telegram ID ထည့်ပါ။", Flow.admin_user_search)
+    await c.answer()
+
+
+@router.message(Flow.admin_user_search)
+async def admin_user_search(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    raw = (m.text or "").strip()
+    if not raw.isdigit():
+        await m.answer("Telegram ID ကို ကိန်းဂဏန်းဖြင့် ထည့်ပါ။"); return
+    target = int(raw)
+    user = await session.get(User, target)
+    if user is None:
+        await m.answer("User မတွေ့ပါ။"); return
+    ent = await session.get(Entitlement, target)
+    plan = effective_plan(ent)
+    expiry = ent.expires_at if ent else None
+    await state.clear()
+    await m.answer(
+        f"👤 User Details\\nName: {user.first_name}\\nTelegram ID: {user.id}\\nPlan: {plan.upper()}\\nExpiry: {expiry or '—'}",
+        reply_markup=inline([[("🎟 Grant / Change Plan", "admin:grant")], [("⬅️ Admin Dashboard", "admin:home")]])
+    )
+
+
+@router.callback_query(F.data == "admin:payments")
+async def admin_payment_history(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    total = await session.scalar(select(func.count()).select_from(MembershipOrder)) or 0
+    orders = list(await session.scalars(select(MembershipOrder).order_by(MembershipOrder.created_at.desc()).limit(10)))
+    lines = [f"💳 Payment History — {total} orders", ""]
+    for order in orders:
+        lines.append(
+            f"#{order.id} · User {order.user_id} · {order.plan_code.upper()} {order.term}m · "
+            f"{order.amount} {order.currency} · {order.status.upper()}"
+        )
+    if not orders:
+        lines.append("Payment မှတ်တမ်း မရှိသေးပါ။")
+    await c.message.answer("\\n".join(lines), reply_markup=inline([[("⬅️ Admin Dashboard", "admin:home")]]))
+    await c.answer()
 
 @router.callback_query(F.data == "admin:home")
 async def admin_home(c: CallbackQuery, settings, session):
@@ -1015,6 +1082,7 @@ async def admin_home(c: CallbackQuery, settings, session):
         reply_markup=inline([
             [("💲 Set Plan Price", "admin:price"), ("🎟 Grant Plan", "admin:grant")],
             [("📦 Plan Catalog", "admin:plans")],
+            [("👥 Users", "admin:users"), ("💳 Payments", "admin:payments")],
             [("⬅️ Main Menu", "nav:home")],
         ])
     )
