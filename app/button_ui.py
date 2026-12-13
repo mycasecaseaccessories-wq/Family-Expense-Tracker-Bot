@@ -85,7 +85,7 @@ class ButtonPlanGuard(BaseMiddleware):
                 if not has_feature(entitlement, feature):
                     if state is not None:
                         await state.clear()
-                    await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
+                    await event.answer(f"{FEATURE_LABELS[feature]} ကို Paid Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
                     return None
         return await handler(event, data)
 
