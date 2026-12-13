@@ -1247,8 +1247,12 @@ async def admin_price_term(c: CallbackQuery, state: FSMContext, settings):
 @router.callback_query(F.data.startswith("pricecurrency:"))
 async def admin_price_currency(c: CallbackQuery, state: FSMContext, settings):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
-    await state.update_data(currency=c.data.split(":")[1])
-    await ask(c.message, state, "ဈေးနှုန်းထည့်ပါ။", Flow.price_amount)
+    currency = c.data.split(":")[1]
+    if currency != "XTR":
+        await c.answer("Membership ကို Telegram Stars (XTR) ဖြင့်သာ ရောင်းချနိုင်ပါသည်။", show_alert=True)
+        return
+    await state.update_data(currency=currency)
+    await ask(c.message, state, "Telegram Stars ဈေးနှုန်း (အပေါင်းကိန်းပြည့်) ထည့်ပါ။", Flow.price_amount)
     await c.answer()
 
 
