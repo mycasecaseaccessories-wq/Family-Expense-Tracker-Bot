@@ -275,9 +275,6 @@ async def plan_buy_stars(c: CallbackQuery, session, settings):
     _, code, term = parts
     if term not in {"1", "3", "6", "12"}:
         await c.answer("သက်တမ်း မမှန်ပါ။", show_alert=True); return
-    if code == "family":
-        await c.answer("Family shared workspace ကို အပြီးသတ်မထားသေးပါ။ မကြာမီ ဖွင့်ပေးပါမည်။", show_alert=True)
-        return
     plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code, MembershipPlan.active.is_(True)))
     price = await session.scalar(select(PlanPrice).where(PlanPrice.plan == code, PlanPrice.term == term, PlanPrice.currency == "XTR", PlanPrice.active.is_(True)))
     if plan is None or price is None:
