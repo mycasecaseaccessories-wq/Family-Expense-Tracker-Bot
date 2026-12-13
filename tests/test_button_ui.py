@@ -22,6 +22,7 @@ class ButtonFirstUITests(unittest.TestCase):
         self.assertIn("👛 Wallets", labels)
         self.assertIn("💳 Debt / Loan", labels)
         self.assertIn("🔎 Search", labels)
+        self.assertIn("👨‍👩‍👧‍👦 Family Space", labels)
 
     def test_membership_keyboard_has_three_plans_and_purchase(self):
         callbacks = {

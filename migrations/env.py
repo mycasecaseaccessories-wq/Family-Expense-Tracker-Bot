@@ -3,6 +3,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 from app.db import Base
 import app.extended_db
+import app.family_db
 config=context.config
 url=os.getenv("DATABASE_URL","postgresql+psycopg://expense_app:replace_me@db:5432/expense_tracker")
 url=url.replace("postgresql+asyncpg://","postgresql+psycopg://")
