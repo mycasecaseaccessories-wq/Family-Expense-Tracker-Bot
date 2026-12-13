@@ -8,11 +8,11 @@ from aiogram.types import (
     Message, CallbackQuery, KeyboardButton, ReplyKeyboardMarkup,
     InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
 )
-from sqlalchemy import select
-from app.db import Category, Transaction, SavingsGoal
+from sqlalchemy import select, func
+from app.db import Category, Transaction, SavingsGoal, User
 from app.extended_db import (
     Wallet, WalletTransfer, Debt, DebtPayment, RecurringSchedule, Receipt,
-    UserPreference, Entitlement, PlanPrice,
+    UserPreference, Entitlement, PlanPrice, MembershipPlan,
 )
 from app.services import (
     parse_amount, set_budget, get_user_budgets, budget_progress,
@@ -55,7 +55,7 @@ class ButtonPlanGuard(BaseMiddleware):
         if feature and event.from_user.id not in data["settings"].admin_user_ids:
             entitlement = await data["session"].get(Entitlement, event.from_user.id)
             if not has_feature(entitlement, feature):
-                await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။", show_alert=True)
+                await event.answer(f"{FEATURE_LABELS[feature]} ကို Paid Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။", show_alert=True)
                 return None
         if isinstance(event, Message):
             text = (event.text or "").strip()
@@ -161,12 +161,10 @@ def home_kb():
 def plan_keyboard():
     return inline([
         [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
-        [("👑 Lifetime", "plan:lifetime")],
+        [("💎 Pro", "plan:pro"), ("👨‍👩‍👧‍👦 Family", "plan:family")],
         [("📋 လက်ရှိ Plan", "plan:current")],
-        [("💳 Plus ဝယ်ရန်", "plan:buy:plus"), ("👑 Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
         [("⬅️ Main Menu", "nav:home")],
     ])
-
 
 def pick_currency(prefix):
     return inline([[("MMK", f"{prefix}:MMK"), ("THB", f"{prefix}:THB")],
@@ -183,21 +181,21 @@ async def owned_wallet(session, user_id, wallet_id):
 
 
 @router.message(F.text == "💎 Plans & Membership")
-async def plans_menu(m: Message, session):
+async def plans_menu(m: Message, session, settings):
     ent = await session.get(Entitlement, uid(m))
+    plans = list(await session.scalars(select(MembershipPlan).where(MembershipPlan.active.is_(True)).order_by(MembershipPlan.sort_order)))
     prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True)).order_by(PlanPrice.plan, PlanPrice.term, PlanPrice.currency)))
-    lines = ["💎 Membership Center", f"လက်ရှိ Plan: {effective_plan(ent).upper()}"]
-    lines += [f"• {p.plan.upper()} / {p.term}: {p.amount:,.2f} {p.currency}" for p in prices]
-    lines += ["", "Free / Plus / Lifetime ကိုရွေးပါ။ ဝယ်ယူမှုကို Admin က ငွေလွှဲအတည်ပြုပြီးမှ ဖွင့်ပေးပါမည်။"]
-    await m.answer("\n".join(lines), reply_markup=inline([
-        [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
-        [("👑 Lifetime", "plan:lifetime")],
-        [("📋 လက်ရှိ Plan", "plan:current")],
-        [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
-        [("🛠 Admin Panel", "admin:home")],
-        [("⬅️ Main Menu", "nav:home")],
-    ]))
-
+    lines = ["💎 Membership Center", f"လက်ရှိ Plan: {effective_plan(ent).upper()}", ""]
+    for plan in plans:
+        lines.append(f"• {plan.name} — {plan.description or 'အသေးစိတ်မရှိသေးပါ'}")
+        lines.extend(f"  {p.term}: {p.amount:,.2f} {p.currency}" for p in prices if p.plan == plan.code)
+    lines += ["", "ဈေးနှုန်းမသတ်မှတ်ရသေးသော Plan များကို Admin က ပြင်ဆင်ပေးပါမည်။"]
+    buttons = [[(p.name, f"plan:{p.code}")] for p in plans]
+    buttons += [[("📋 လက်ရှိ Plan", "plan:current")]]
+    if uid(m) in settings.admin_user_ids:
+        buttons += [[("🛠 Admin Panel", "admin:home")]]
+    buttons += [[("⬅️ Main Menu", "nav:home")]]
+    await m.answer("\n".join(lines), reply_markup=inline(buttons))
 
 @router.callback_query(F.data == "nav:home")
 async def nav_home(c: CallbackQuery, state: FSMContext):
@@ -217,48 +215,22 @@ async def flow_cancel(c: CallbackQuery, state: FSMContext):
 async def plan_action(c: CallbackQuery, session, settings):
     parts = c.data.split(":")
     action = parts[1] if len(parts) > 1 else ""
-    requested_plan = parts[2] if len(parts) > 2 else "plus"
     ent = await session.get(Entitlement, uid(c))
     if action == "current":
         body = f"လက်ရှိ Plan: {effective_plan(ent).upper()}\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
-    elif action == "free":
-        body = "🆓 FREE\nIncome / Expense, Daily & Monthly Summary, Basic Budget, History"
-    elif action == "plus":
-        body = "⭐ PLUS\nFree features အားလုံး + Wallets, Debt Tracking, Recurring, Savings Goals, Advanced Analytics, Excel Export, Receipts, Monthly Reports"
-    elif action == "lifetime":
-        body = "👑 LIFETIME\nPlus features အားလုံးကို Lifetime အသုံးပြုခွင့်"
-    elif action == "buy":
-        if requested_plan not in ("plus", "lifetime"):
-            await c.answer("Plan မမှန်ကန်ပါ။", show_alert=True)
-            return
-        admins = list(settings.admin_user_ids)
-        prices = list(await session.scalars(
-            select(PlanPrice).where(PlanPrice.plan == requested_plan, PlanPrice.active.is_(True))
-            .order_by(PlanPrice.term, PlanPrice.currency)
-        ))
-        price_text = "\n".join(f"{p.term}: {p.amount:,.2f} {p.currency}" for p in prices) or "ဈေးနှုန်းကို Admin ထံ မေးမြန်းပါ။"
-        if not admins:
-            body = "Admin ဆက်သွယ်ရန် မသတ်မှတ်ရသေးပါ။ Bot Admin ကို ဆက်သွယ်ပြီးမှ ဝယ်ယူမှုဆက်လုပ်ပါ။"
-        else:
-            body = f"{requested_plan.upper()} Plan ဝယ်ယူရန် Request ကို Admin ထံ ပို့ထားပါတယ်။ ငွေပေးချေမှုကို Admin က သီးခြားအတည်ပြုပြီးမှ Plan ဖွင့်ပေးပါမယ်။\n\nဈေးနှုန်း:\n{price_text}"
-            for admin_id in admins:
-                try:
-                    await c.bot.send_message(
-                        admin_id,
-                        f"💳 Plan Purchase Request\nUser ID: {uid(c)}\nRequested Plan: {requested_plan.upper()}\n{price_text}\nငွေပေးချေမှုကို အတည်မပြုရသေးပါ။",
-                    )
-                except Exception:
-                    pass
     else:
-        await c.answer("Request မမှန်ကန်ပါ။", show_alert=True)
-        return
-    await c.message.answer(body, reply_markup=inline([
-        [("Free", "plan:free"), ("Plus", "plan:plus"), ("Lifetime", "plan:lifetime")],
-        [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
-        [("Main Menu", "nav:home")],
-    ]))
+        plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == action, MembershipPlan.active.is_(True)))
+        if plan is None:
+            await c.answer("Plan မတွေ့ပါ သို့မဟုတ် ပိတ်ထားပါတယ်။", show_alert=True); return
+        prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.plan == plan.code, PlanPrice.active.is_(True)).order_by(PlanPrice.term, PlanPrice.currency)))
+        body = f"{plan.name.upper()}\n{plan.description or ''}"
+        if prices:
+            body += "\n\nဈေးနှုန်း:\n" + "\n".join(f"{p.term}: {p.amount:,.2f} {p.currency}" for p in prices)
+        else:
+            body += "\n\nဈေးနှုန်း မသတ်မှတ်ရသေးပါ။"
+        body += "\n\nMembership purchase flow ကို မဖွင့်ရသေးပါ။"
+    await c.message.answer(body, reply_markup=plan_keyboard())
     await c.answer()
-
 
 @router.callback_query(F.data.startswith("txwallet:"))
 async def transaction_wallet_select(c: CallbackQuery, state: FSMContext, session):
