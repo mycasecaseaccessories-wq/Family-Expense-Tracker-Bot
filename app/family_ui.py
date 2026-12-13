@@ -174,7 +174,7 @@ async def family_invite(c: CallbackQuery, session):
 async def family_join_start(c: CallbackQuery, state: FSMContext):
     await state.clear()
     await state.set_state(FamilyFlow.join_code)
-    await c.message.answer("Family Owner ပေးထားသော 8 လုံး Invite Code ထည့်ပါ။")
+    await c.message.answer("Family Owner ပေးထားသော 12 လုံး Invite Code ထည့်ပါ။")
     await c.answer()
 
 
