@@ -29,8 +29,7 @@ class ButtonFirstUITests(unittest.TestCase):
             for row in plan_keyboard().inline_keyboard
             for button in row
         }
-        self.assertTrue({"plan:free", "plan:plus", "plan:lifetime",
-                         "plan:current", "plan:buy:plus", "plan:buy:lifetime"}.issubset(callbacks))
+        self.assertTrue({"plan:free", "plan:plus", "plan:pro", "plan:family", "plan:current"}.issubset(callbacks))
 
 
 if __name__ == "__main__":
@@ -49,11 +48,11 @@ class MembershipAccessTests(unittest.TestCase):
         self.assertFalse(has_feature(None, "wallets"))
         self.assertTrue(has_feature(None, "history"))
 
-    def test_plus_and_lifetime_can_access_plus_features(self):
-        plus = SimpleNamespace(plan="plus", expires_at=None)
-        lifetime = SimpleNamespace(plan="lifetime", expires_at=None)
-        self.assertTrue(has_feature(plus, "wallets"))
-        self.assertTrue(has_feature(lifetime, "excel_export"))
+    def test_paid_subscription_tiers_can_access_paid_features(self):
+        for plan in ("plus", "pro", "family"):
+            with self.subTest(plan=plan):
+                entitlement = SimpleNamespace(plan=plan, expires_at=None)
+                self.assertTrue(has_feature(entitlement, "wallets"))
 
     def test_expired_plus_reverts_to_free(self):
         expired = SimpleNamespace(

@@ -1,18 +1,19 @@
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
+from uuid import uuid4
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.types import (
-    Message, CallbackQuery, KeyboardButton, ReplyKeyboardMarkup,
+    Message, CallbackQuery, PreCheckoutQuery, LabeledPrice, KeyboardButton, ReplyKeyboardMarkup,
     InlineKeyboardButton, InlineKeyboardMarkup, BufferedInputFile,
 )
-from sqlalchemy import select
-from app.db import Category, Transaction, SavingsGoal
+from sqlalchemy import select, func
+from app.db import Category, Transaction, SavingsGoal, User
 from app.extended_db import (
     Wallet, WalletTransfer, Debt, DebtPayment, RecurringSchedule, Receipt,
-    UserPreference, Entitlement, PlanPrice,
+    UserPreference, Entitlement, PlanPrice, MembershipPlan, MembershipOrder,
 )
 from app.services import (
     parse_amount, set_budget, get_user_budgets, budget_progress,
@@ -55,7 +56,7 @@ class ButtonPlanGuard(BaseMiddleware):
         if feature and event.from_user.id not in data["settings"].admin_user_ids:
             entitlement = await data["session"].get(Entitlement, event.from_user.id)
             if not has_feature(entitlement, feature):
-                await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။", show_alert=True)
+                await event.answer(f"{FEATURE_LABELS[feature]} ကို Paid Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။", show_alert=True)
                 return None
         if isinstance(event, Message):
             text = (event.text or "").strip()
@@ -85,7 +86,7 @@ class ButtonPlanGuard(BaseMiddleware):
                 if not has_feature(entitlement, feature):
                     if state is not None:
                         await state.clear()
-                    await event.answer(f"{FEATURE_LABELS[feature]} ကို Plus / Lifetime Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
+                    await event.answer(f"{FEATURE_LABELS[feature]} ကို Paid Plan ဖြင့် အသုံးပြုနိုင်ပါတယ်။")
                     return None
         return await handler(event, data)
 
@@ -129,14 +130,19 @@ class Flow(StatesGroup):
     grant_plan = State()
     grant_days = State()
     export_range = State()
+    admin_plan_code = State()
+    admin_plan_name = State()
+    admin_plan_description = State()
+    admin_user_search = State()
+    admin_extend_days = State()
 
 
 def uid(event):
     return event.from_user.id
 
 
-def menu():
-    return ReplyKeyboardMarkup(keyboard=[
+def menu(is_admin=False):
+    rows = [
         [KeyboardButton(text="➕ အသုံးစရိတ်"), KeyboardButton(text="💰 ဝင်ငွေ")],
         [KeyboardButton(text="📅 ဒီနေ့စာရင်း"), KeyboardButton(text="🗓 လစဉ်စာရင်း")],
         [KeyboardButton(text="📋 မှတ်တမ်း"), KeyboardButton(text="📈 Dashboard")],
@@ -145,7 +151,10 @@ def menu():
         [KeyboardButton(text="🔁 Recurring"), KeyboardButton(text="🧾 Receipts")],
         [KeyboardButton(text="🎯 Budget & Savings"), KeyboardButton(text="🗂 Categories")],
         [KeyboardButton(text="💎 Plans & Membership"), KeyboardButton(text="⚙️ Settings")],
-    ], resize_keyboard=True, input_field_placeholder="Menu မှ ရွေးချယ်ပါ…")
+    ]
+    if is_admin:
+        rows.append([KeyboardButton(text="🛠 Admin Panel")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, input_field_placeholder="Menu မှ ရွေးချယ်ပါ…")
 
 
 def inline(rows):
@@ -161,15 +170,13 @@ def home_kb():
 def plan_keyboard():
     return inline([
         [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
-        [("👑 Lifetime", "plan:lifetime")],
+        [("💎 Pro", "plan:pro"), ("👨‍👩‍👧‍👦 Family", "plan:family")],
         [("📋 လက်ရှိ Plan", "plan:current")],
-        [("💳 Plus ဝယ်ရန်", "plan:buy:plus"), ("👑 Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
         [("⬅️ Main Menu", "nav:home")],
     ])
 
-
 def pick_currency(prefix):
-    return inline([[("MMK", f"{prefix}:MMK"), ("THB", f"{prefix}:THB")],
+    return inline([[("MMK", f"{prefix}:MMK"), ("THB", f"{prefix}:THB"), ("⭐ Stars", f"{prefix}:XTR")],
                    [("❌ Cancel", "flow:cancel")]])
 
 
@@ -183,26 +190,26 @@ async def owned_wallet(session, user_id, wallet_id):
 
 
 @router.message(F.text == "💎 Plans & Membership")
-async def plans_menu(m: Message, session):
+async def plans_menu(m: Message, session, settings):
     ent = await session.get(Entitlement, uid(m))
-    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True)).order_by(PlanPrice.plan, PlanPrice.term, PlanPrice.currency)))
-    lines = ["💎 Membership Center", f"လက်ရှိ Plan: {effective_plan(ent).upper()}"]
-    lines += [f"• {p.plan.upper()} / {p.term}: {p.amount:,.2f} {p.currency}" for p in prices]
-    lines += ["", "Free / Plus / Lifetime ကိုရွေးပါ။ ဝယ်ယူမှုကို Admin က ငွေလွှဲအတည်ပြုပြီးမှ ဖွင့်ပေးပါမည်။"]
-    await m.answer("\n".join(lines), reply_markup=inline([
-        [("🆓 Free", "plan:free"), ("⭐ Plus", "plan:plus")],
-        [("👑 Lifetime", "plan:lifetime")],
-        [("📋 လက်ရှိ Plan", "plan:current")],
-        [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
-        [("🛠 Admin Panel", "admin:home")],
-        [("⬅️ Main Menu", "nav:home")],
-    ]))
-
+    plans = list(await session.scalars(select(MembershipPlan).where(MembershipPlan.active.is_(True)).order_by(MembershipPlan.sort_order)))
+    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True), PlanPrice.currency == "XTR").order_by(PlanPrice.plan, PlanPrice.term)))
+    lines = ["💎 Membership Center", f"လက်ရှိ Plan: {effective_plan(ent).upper()}", ""]
+    for plan in plans:
+        lines.append(f"• {plan.name} — {plan.description or 'အသေးစိတ်မရှိသေးပါ'}")
+        lines.extend(f"  {p.term}: {p.amount:,.2f} {p.currency}" for p in prices if p.plan == plan.code)
+    lines += ["", "ဈေးနှုန်းမသတ်မှတ်ရသေးသော Plan များကို Admin က ပြင်ဆင်ပေးပါမည်။"]
+    buttons = [[(p.name, f"plan:{p.code}")] for p in plans]
+    buttons += [[("📋 လက်ရှိ Plan", "plan:current")]]
+    if uid(m) in settings.admin_user_ids:
+        buttons += [[("🛠 Admin Panel", "admin:home")]]
+    buttons += [[("⬅️ Main Menu", "nav:home")]]
+    await m.answer("\n".join(lines), reply_markup=inline(buttons))
 
 @router.callback_query(F.data == "nav:home")
-async def nav_home(c: CallbackQuery, state: FSMContext):
+async def nav_home(c: CallbackQuery, state: FSMContext, settings):
     await state.clear()
-    await c.message.answer("ပင်မ Menu", reply_markup=menu())
+    await c.message.answer("ပင်မ Menu", reply_markup=menu(uid(c) in settings.admin_user_ids))
     await c.answer()
 
 
@@ -215,50 +222,137 @@ async def flow_cancel(c: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("plan:"))
 async def plan_action(c: CallbackQuery, session, settings):
-    parts = c.data.split(":")
-    action = parts[1] if len(parts) > 1 else ""
-    requested_plan = parts[2] if len(parts) > 2 else "plus"
+    action = c.data.split(":", 1)[1]
     ent = await session.get(Entitlement, uid(c))
-    if action == "current":
-        body = f"လက်ရှိ Plan: {effective_plan(ent).upper()}\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
-    elif action == "free":
-        body = "🆓 FREE\nIncome / Expense, Daily & Monthly Summary, Basic Budget, History"
-    elif action == "plus":
-        body = "⭐ PLUS\nFree features အားလုံး + Wallets, Debt Tracking, Recurring, Savings Goals, Advanced Analytics, Excel Export, Receipts, Monthly Reports"
-    elif action == "lifetime":
-        body = "👑 LIFETIME\nPlus features အားလုံးကို Lifetime အသုံးပြုခွင့်"
-    elif action == "buy":
-        if requested_plan not in ("plus", "lifetime"):
-            await c.answer("Plan မမှန်ကန်ပါ။", show_alert=True)
-            return
-        admins = list(settings.admin_user_ids)
-        prices = list(await session.scalars(
-            select(PlanPrice).where(PlanPrice.plan == requested_plan, PlanPrice.active.is_(True))
-            .order_by(PlanPrice.term, PlanPrice.currency)
-        ))
-        price_text = "\n".join(f"{p.term}: {p.amount:,.2f} {p.currency}" for p in prices) or "ဈေးနှုန်းကို Admin ထံ မေးမြန်းပါ။"
-        if not admins:
-            body = "Admin ဆက်သွယ်ရန် မသတ်မှတ်ရသေးပါ။ Bot Admin ကို ဆက်သွယ်ပြီးမှ ဝယ်ယူမှုဆက်လုပ်ပါ။"
-        else:
-            body = f"{requested_plan.upper()} Plan ဝယ်ယူရန် Request ကို Admin ထံ ပို့ထားပါတယ်။ ငွေပေးချေမှုကို Admin က သီးခြားအတည်ပြုပြီးမှ Plan ဖွင့်ပေးပါမယ်။\n\nဈေးနှုန်း:\n{price_text}"
-            for admin_id in admins:
-                try:
-                    await c.bot.send_message(
-                        admin_id,
-                        f"💳 Plan Purchase Request\nUser ID: {uid(c)}\nRequested Plan: {requested_plan.upper()}\n{price_text}\nငွေပေးချေမှုကို အတည်မပြုရသေးပါ။",
-                    )
-                except Exception:
-                    pass
-    else:
-        await c.answer("Request မမှန်ကန်ပါ။", show_alert=True)
+    if action == "back":
+        await c.message.answer("💎 Membership Plans", reply_markup=plan_keyboard())
+        await c.answer()
         return
-    await c.message.answer(body, reply_markup=inline([
-        [("Free", "plan:free"), ("Plus", "plan:plus"), ("Lifetime", "plan:lifetime")],
-        [("Plus ဝယ်ရန်", "plan:buy:plus"), ("Lifetime ဝယ်ရန်", "plan:buy:lifetime")],
-        [("Main Menu", "nav:home")],
-    ]))
+    if action == "current":
+        body = f"လက်ရှိ Plan: {effective_plan(ent).upper()}\\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
+        await c.message.answer(body, reply_markup=plan_keyboard())
+        await c.answer()
+        return
+    plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == action, MembershipPlan.active.is_(True)))
+    if plan is None:
+        await c.answer("Plan မတွေ့ပါ သို့မဟုတ် ပိတ်ထားပါတယ်။", show_alert=True); return
+    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.plan == plan.code, PlanPrice.active.is_(True), PlanPrice.currency == "XTR").order_by(PlanPrice.term)))
+    stars = [p for p in prices if p.currency == "XTR" and p.term in {"1", "3", "6", "12"}]
+    body = f"{plan.name.upper()}\\n{plan.description or ''}"
+    if prices:
+        body += "\\n\\nဈေးနှုန်း:\\n" + "\\n".join(f"{p.term} လ: {p.amount:,.0f} {p.currency}" for p in prices)
+    else:
+        body += "\\n\\nဈေးနှုန်း မသတ်မှတ်ရသေးပါ။"
+    buttons = [[(f"{p.term} လ — ⭐ {int(p.amount)} Stars", f"planbuy:{plan.code}:{p.term}")] for p in stars]
+    if not stars:
+        body += "\\n\\nTelegram Stars ဈေးနှုန်းကို Admin က သတ်မှတ်ပြီးမှ ဝယ်ယူနိုင်ပါမည်။"
+    buttons += [[("⬅️ Plans", "plan:back")]]
+    await c.message.answer(body, reply_markup=inline(buttons))
     await c.answer()
 
+
+@router.callback_query(F.data == "plan:back")
+async def plan_back(c: CallbackQuery):
+    await c.message.answer("💎 Membership Plans", reply_markup=plan_keyboard())
+    await c.answer()
+
+
+def add_months(value, months):
+    month_index = value.month - 1 + months
+    year = value.year + month_index // 12
+    month = month_index % 12 + 1
+    import calendar
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
+
+
+@router.callback_query(F.data.startswith("planbuy:"))
+async def plan_buy_stars(c: CallbackQuery, session, settings):
+    parts = c.data.split(":")
+    if len(parts) != 3:
+        await c.answer("ဝယ်ယူမှုအချက်အလက် မမှန်ပါ။", show_alert=True); return
+    _, code, term = parts
+    if term not in {"1", "3", "6", "12"}:
+        await c.answer("သက်တမ်း မမှန်ပါ။", show_alert=True); return
+    if code == "family":
+        await c.answer("Family shared workspace ကို အပြီးသတ်မထားသေးပါ။ မကြာမီ ဖွင့်ပေးပါမည်။", show_alert=True)
+        return
+    plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code, MembershipPlan.active.is_(True)))
+    price = await session.scalar(select(PlanPrice).where(PlanPrice.plan == code, PlanPrice.term == term, PlanPrice.currency == "XTR", PlanPrice.active.is_(True)))
+    if plan is None or price is None:
+        await c.answer("Plan သို့မဟုတ် Stars ဈေးနှုန်း မရရှိသေးပါ။", show_alert=True); return
+    amount = int(price.amount)
+    if amount <= 0 or Decimal(amount) != Decimal(price.amount):
+        await c.answer("Stars ဈေးနှုန်းသည် အပေါင်းကိန်းပြည့် ဖြစ်ရပါမည်။", show_alert=True); return
+    payload = f"fetb:{uid(c)}:{code}:{term}:{uuid4().hex[:12]}"
+    order = MembershipOrder(user_id=uid(c), plan_code=code, term=term, currency="XTR", amount=amount, payload=payload, status="pending")
+    session.add(order)
+    await session.commit()
+    await c.bot.send_invoice(
+        chat_id=uid(c),
+        title=f"{plan.name} Membership",
+        description=f"{term} month(s) Family Expense Tracker subscription",
+        payload=payload,
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"{plan.name} — {term} month(s)", amount=amount)],
+    )
+    await c.answer("Invoice ပို့ပြီးပါပြီ။")
+
+
+@router.pre_checkout_query()
+async def membership_pre_checkout(query: PreCheckoutQuery, session):
+    order = await session.scalar(select(MembershipOrder).where(MembershipOrder.payload == query.invoice_payload, MembershipOrder.user_id == query.from_user.id))
+    if order is None or order.status != "pending" or query.currency != "XTR" or query.total_amount != order.amount:
+        await query.answer(ok=False, error_message="ဤဝယ်ယူမှု မမှန်ကန်ပါ။ Plan ကို ပြန်ရွေးချယ်ပါ။")
+        return
+    await query.answer(ok=True)
+
+
+@router.message(F.successful_payment)
+async def membership_successful_payment(message: Message, session, settings):
+    payment = message.successful_payment
+    order = await session.scalar(select(MembershipOrder).where(MembershipOrder.payload == payment.invoice_payload, MembershipOrder.user_id == uid(message)))
+    if order is None:
+        await message.answer("Payment ရရှိကြောင်း တွေ့ရှိသော်လည်း Order မတွေ့ပါ။ Admin ကို ဆက်သွယ်ပါ။")
+        return
+    if order.status == "paid":
+        await message.answer("ဤ Payment ကို အရင်က အတည်ပြုပြီးပါပြီ။")
+        return
+    if order.status != "pending":
+        await message.answer("ဤ Order သည် Pending မဟုတ်တော့ပါ။ Admin စစ်ဆေးရန် လိုအပ်ပါသည်။")
+        return
+    if payment.currency != "XTR" or payment.total_amount != order.amount:
+        await message.answer("Payment အချက်အလက် မကိုက်ညီပါ။ Admin ကို ဆက်သွယ်ပါ။")
+        return
+    plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == order.plan_code, MembershipPlan.active.is_(True)))
+    if plan is None:
+        order.status = "review"
+        await session.commit()
+        await message.answer("Plan ကို ယာယီပိတ်ထားသောကြောင့် Admin စစ်ဆေးရန် လိုအပ်ပါသည်။")
+        return
+    now = datetime.now(timezone.utc)
+    ent = await session.get(Entitlement, uid(message))
+    start = now
+    if ent and ent.expires_at:
+        expiry = ent.expires_at if ent.expires_at.tzinfo else ent.expires_at.replace(tzinfo=timezone.utc)
+        if expiry > now:
+            start = expiry
+    if ent is None:
+        ent = Entitlement(user_id=uid(message))
+        session.add(ent)
+    ent.plan = order.plan_code
+    ent.expires_at = add_months(start, int(order.term))
+    order.status = "paid"
+    order.telegram_payment_charge_id = payment.telegram_payment_charge_id
+    order.paid_at = now
+    await session.commit()
+    for admin_id in settings.admin_user_ids:
+        try:
+            await message.bot.send_message(admin_id, f"⭐ Stars Payment ရရှိပါပြီ\\nUser: {uid(message)}\\nPlan: {plan.name}\\nTerm: {order.term} months\\nAmount: {order.amount} XTR\\nOrder: #{order.id}")
+        except Exception:
+            pass
+    await message.answer(f"✅ Payment အောင်မြင်ပါပြီ။\\nPlan: {plan.name}\\nသက်တမ်း: {order.term} လ\\nကုန်ဆုံးမည့်ရက်: {ent.expires_at:%Y-%m-%d}", reply_markup=menu())
 
 @router.callback_query(F.data.startswith("txwallet:"))
 async def transaction_wallet_select(c: CallbackQuery, state: FSMContext, session):
@@ -902,28 +996,237 @@ async def history_buttons(m: Message, session):
 
 
 @router.message(F.text == "🛠 Admin Panel")
-async def admin_button_entry(m: Message):
-    await m.answer("Admin Panel ကို Plans & Membership ထဲမှ ဝင်ပါ။")
+async def admin_button_entry(m: Message, session, settings):
+    if uid(m) not in settings.admin_user_ids:
+        await m.answer("Admin only")
+        return
+    total_users = await session.scalar(select(func.count()).select_from(User)) or 0
+    paid_users = await session.scalar(select(func.count()).select_from(Entitlement).where(Entitlement.plan != "free")) or 0
+    active_plans = await session.scalar(select(func.count()).select_from(MembershipPlan).where(MembershipPlan.active.is_(True))) or 0
+    await m.answer(
+        f"🛠 Admin Dashboard\\nTotal Users: {total_users}\\nPaid Memberships: {paid_users}\\nActive Plans: {active_plans}",
+        reply_markup=inline([[("📦 Plan Catalog", "admin:plans"), ("💲 Set Plan Price", "admin:price")],
+                             [("🎟 Grant Plan", "admin:grant")],
+                             [("👥 Users", "admin:users"), ("💳 Payments", "admin:payments")]])
+    )
 
+
+
+@router.callback_query(F.data == "admin:users")
+async def admin_users(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    total = await session.scalar(select(func.count()).select_from(User)) or 0
+    rows = list(await session.scalars(select(User).order_by(User.created_at.desc()).limit(10)))
+    lines = [f"👥 User Management — {total} users", ""]
+    for user in rows:
+        ent = await session.get(Entitlement, user.id)
+        plan = effective_plan(ent)
+        lines.append(f"• {user.first_name or 'User'} — {user.id} — {plan.upper()}")
+    await c.message.answer("\\n".join(lines), reply_markup=inline([
+        [("🔎 Search User by Telegram ID", "admin:usersearch")],
+        [("⬅️ Admin Dashboard", "admin:home")],
+    ]))
+    await c.answer()
+
+
+@router.callback_query(F.data == "admin:usersearch")
+async def admin_user_search_start(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    await state.clear()
+    await ask(c.message, state, "ရှာဖွေမည့် User ၏ Telegram ID ထည့်ပါ။", Flow.admin_user_search)
+    await c.answer()
+
+
+@router.message(Flow.admin_user_search)
+async def admin_user_search(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    raw = (m.text or "").strip()
+    if not raw.isdigit():
+        await m.answer("Telegram ID ကို ကိန်းဂဏန်းဖြင့် ထည့်ပါ။"); return
+    target = int(raw)
+    user = await session.get(User, target)
+    if user is None:
+        await m.answer("User မတွေ့ပါ။"); return
+    ent = await session.get(Entitlement, target)
+    plan = effective_plan(ent)
+    expiry = ent.expires_at if ent else None
+    await state.clear()
+    await m.answer(
+        f"👤 User Details\\nName: {user.first_name}\\nTelegram ID: {user.id}\\nPlan: {plan.upper()}\\nExpiry: {expiry or '—'}",
+        reply_markup=inline([
+            [("🎟 Grant / Change Plan", "admin:grant")],
+            [("➕ Extend Membership", f"admin:extend:{user.id}")],
+            [("⛔ Revoke Membership", f"admin:revoke:{user.id}")],
+            [("⬅️ Admin Dashboard", "admin:home")],
+        ])
+    )
+
+
+@router.callback_query(F.data == "admin:payments")
+async def admin_payment_history(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    total = await session.scalar(select(func.count()).select_from(MembershipOrder)) or 0
+    orders = list(await session.scalars(select(MembershipOrder).order_by(MembershipOrder.created_at.desc()).limit(10)))
+    lines = [f"💳 Payment History — {total} orders", ""]
+    buttons = []
+    for order in orders:
+        lines.append(
+            f"#{order.id} · User {order.user_id} · {order.plan_code.upper()} {order.term}m · "
+            f"{order.amount} {order.currency} · {order.status.upper()}"
+        )
+        buttons.append([(f"Order #{order.id} · {order.status}", f"admin:order:{order.id}")])
+    if not orders:
+        lines.append("Payment မှတ်တမ်း မရှိသေးပါ။")
+    buttons.append([("⬅️ Admin Dashboard", "admin:home")])
+    await c.message.answer("\\n".join(lines), reply_markup=inline(buttons))
+    await c.answer()
 
 @router.callback_query(F.data == "admin:home")
 async def admin_home(c: CallbackQuery, settings, session):
     if uid(c) not in settings.admin_user_ids:
         await c.answer("Admin only", show_alert=True); return
-    ents = list(await session.scalars(select(Entitlement).order_by(Entitlement.updated_at.desc()).limit(10)))
-    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True))))
-    await c.message.answer(f"🛠 Admin Panel\nRecent entitlements: {len(ents)}\nActive prices: {len(prices)}", reply_markup=inline([
-        [("💲 Set Plan Price", "admin:price"), ("🎟 Grant Plan", "admin:grant")],
-        [("⬅️ Main Menu", "nav:home")],
-    ]))
+    total_users = await session.scalar(select(func.count()).select_from(User)) or 0
+    paid_users = await session.scalar(select(func.count()).select_from(Entitlement).where(Entitlement.plan.in_(("plus", "pro", "family")))) or 0
+    active_plans = await session.scalar(select(func.count()).select_from(MembershipPlan).where(MembershipPlan.active.is_(True))) or 0
+    active_prices = await session.scalar(select(func.count()).select_from(PlanPrice).where(PlanPrice.active.is_(True))) or 0
+    await c.message.answer(
+        f"🛠 Admin Dashboard\nTotal Users: {total_users}\nPaid Memberships: {paid_users}\nActive Plans: {active_plans}\nActive Prices: {active_prices}",
+        reply_markup=inline([
+            [("💲 Set Plan Price", "admin:price"), ("🎟 Grant Plan", "admin:grant")],
+            [("📦 Plan Catalog", "admin:plans")],
+            [("👥 Users", "admin:users"), ("💳 Payments", "admin:payments")],
+            [("⬅️ Main Menu", "nav:home")],
+        ])
+    )
     await c.answer()
 
 
+@router.callback_query(F.data == "admin:plans")
+async def admin_plans(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    rows = list(await session.scalars(select(MembershipPlan).order_by(MembershipPlan.sort_order, MembershipPlan.code)))
+    lines = ["📦 Membership Plan Catalog"]
+    buttons = []
+    for row in rows:
+        lines.append(f"• {row.name} ({row.code}) — {'Active' if row.active else 'Inactive'}")
+        buttons.append([(f"✏️ {row.name}", f"admin:planedit:{row.code}"),
+                        (f"{'ပိတ်ရန်' if row.active else 'ဖွင့်ရန်'}", f"admin:plantoggle:{row.code}")])
+    buttons += [[("➕ Create Plan", "admin:plancreate")],
+                [("⬅️ Admin Dashboard", "admin:home")]]
+    await c.message.answer("\\n".join(lines), reply_markup=inline(buttons))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:planedit:"))
+async def admin_plan_edit_start(c: CallbackQuery, state: FSMContext, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    code = c.data.rsplit(":", 1)[1]
+    row = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code))
+    if row is None:
+        await c.answer("Plan မတွေ့ပါ။", show_alert=True); return
+    await state.clear()
+    await state.update_data(edit_plan_code=code)
+    await ask(c.message, state, f"Plan အမည်အသစ် ထည့်ပါ။ လက်ရှိ: {row.name}", Flow.admin_plan_name)
+    await c.answer()
+
+
+@router.callback_query(F.data == "admin:plancreate")
+async def admin_plan_create_start(c: CallbackQuery, state: FSMContext, settings):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    await state.clear()
+    await ask(c.message, state, "Plan code ထည့်ပါ။ (ဥပမာ: student)", Flow.admin_plan_code)
+    await c.answer()
+
+
+@router.message(Flow.admin_plan_code)
+async def admin_plan_create_code(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    code = (m.text or "").strip().lower()
+    import re
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,15}", code) or code in {"free", "plus", "pro", "family"}:
+        await m.answer("Code ကို အင်္ဂလိပ်စာလုံးနဲ့ စပြီး 2-16 လုံး ထည့်ပါ။ ရှိပြီးသား Plan Code မသုံးပါနဲ့။"); return
+    exists = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code))
+    if exists:
+        await m.answer("ဒီ Plan Code ရှိပြီးသားပါ။"); return
+    await state.update_data(new_plan_code=code)
+    await ask(m, state, "Plan အမည် ထည့်ပါ။", Flow.admin_plan_name)
+
+
+@router.message(Flow.admin_plan_name)
+async def admin_plan_create_name(m: Message, state: FSMContext, settings):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    name = (m.text or "").strip()
+    if not name or len(name) > 64:
+        await m.answer("Plan အမည် 1-64 လုံး ထည့်ပါ။"); return
+    data = await state.get_data()
+    if data.get("edit_plan_code"):
+        await state.update_data(edit_plan_name=name)
+        await ask(m, state, "Plan Description အသစ် ထည့်ပါ။", Flow.admin_plan_description)
+    else:
+        await state.update_data(new_plan_name=name)
+        await ask(m, state, "Plan Description ထည့်ပါ။", Flow.admin_plan_description)
+
+
+@router.message(Flow.admin_plan_description)
+async def admin_plan_create_description(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    description = (m.text or "").strip()
+    if len(description) > 500:
+        await m.answer("Description ကို 500 လုံးအောက် ထည့်ပါ။"); return
+    data = await state.get_data()
+    if data.get("edit_plan_code"):
+        row = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == data["edit_plan_code"]))
+        if row is None:
+            await state.clear(); await m.answer("Plan မတွေ့ပါ။"); return
+        row.name = data["edit_plan_name"]
+        row.description = description
+        await session.commit()
+        await state.clear()
+        await m.answer(f"✅ Plan {row.code} ကို ပြင်ဆင်ပြီးပါပြီ။", reply_markup=menu(True))
+    else:
+        row = MembershipPlan(code=data["new_plan_code"], name=data["new_plan_name"],
+                             description=description, features={}, active=True,
+                             sort_order=10)
+        session.add(row)
+        await session.commit()
+        await state.clear()
+        await m.answer(f"✅ Plan {row.name} ဖန်တီးပြီးပါပြီ။ ဈေးနှုန်းနဲ့ Feature များကို Admin မှ ဆက်လက်သတ်မှတ်နိုင်ပါသည်။", reply_markup=menu(True))
+
+
+@router.callback_query(F.data.startswith("admin:plantoggle:"))
+async def admin_plan_toggle(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    code = c.data.rsplit(":", 1)[1]
+    row = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code))
+    if row is None:
+        await c.answer("Plan မတွေ့ပါ။", show_alert=True); return
+    if row.code == "free":
+        await c.answer("Free Plan ကို ပိတ်၍မရပါ။", show_alert=True); return
+    row.active = not row.active
+    await session.commit()
+    await c.answer("Plan အခြေအနေ ပြောင်းပြီးပါပြီ။")
+    await admin_plans(c, settings, session)
+
+
 @router.callback_query(F.data == "admin:price")
-async def admin_price_start(c: CallbackQuery, state: FSMContext, settings):
+async def admin_price_start(c: CallbackQuery, state: FSMContext, settings, session):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.clear()
-    await c.message.answer("Plan ရွေးပါ။", reply_markup=inline([[("Plus", "priceplan:plus"), ("Lifetime", "priceplan:lifetime")], [("Cancel", "flow:cancel")]]))
+    plans = list(await session.scalars(select(MembershipPlan).where(MembershipPlan.active.is_(True)).order_by(MembershipPlan.sort_order)))
+    buttons = [[(p.name, f"priceplan:{p.code}")] for p in plans if p.code != "free"]
+    buttons += [[("Cancel", "flow:cancel")]]
+    await c.message.answer("Plan ရွေးပါ။", reply_markup=inline(buttons))
     await c.answer()
 
 
@@ -931,7 +1234,7 @@ async def admin_price_start(c: CallbackQuery, state: FSMContext, settings):
 async def admin_price_plan(c: CallbackQuery, state: FSMContext, settings):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.update_data(plan=c.data.split(":")[1])
-    await c.message.answer("Term ရွေးပါ။", reply_markup=inline([[("Monthly", "priceterm:monthly"), ("Yearly", "priceterm:yearly"), ("Once", "priceterm:once")]]))
+    await c.message.answer("Term ရွေးပါ။", reply_markup=inline([[("1 Month", "priceterm:1"), ("3 Months", "priceterm:3")], [("6 Months", "priceterm:6"), ("12 Months", "priceterm:12")]]))
     await c.answer()
 
 
@@ -939,7 +1242,7 @@ async def admin_price_plan(c: CallbackQuery, state: FSMContext, settings):
 async def admin_price_term(c: CallbackQuery, state: FSMContext, settings):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.update_data(term=c.data.split(":")[1])
-    await c.message.answer("Currency ရွေးပါ။", reply_markup=pick_currency("pricecurrency"))
+    await c.message.answer("Telegram Digital Membership အတွက် Telegram Stars (XTR) ဈေးနှုန်းသာ သတ်မှတ်နိုင်ပါတယ်။", reply_markup=inline([[("⭐ Telegram Stars (XTR)", "pricecurrency:XTR")], [("❌ Cancel", "flow:cancel")]]))
     await c.answer()
 
 
@@ -957,6 +1260,9 @@ async def admin_price_amount(m: Message, state: FSMContext, session, settings):
     try: amount = parse_amount(m.text or "")
     except ValueError as e: await m.answer(str(e)); return
     d = await state.get_data()
+    if d["currency"] == "XTR" and (amount <= 0 or amount != amount.to_integral_value()):
+        await m.answer("Telegram Stars ဈေးနှုန်းကို အပေါင်းကိန်းပြည့်သာ ထည့်နိုင်ပါတယ်။")
+        return
     row = await session.scalar(select(PlanPrice).where(PlanPrice.plan == d["plan"], PlanPrice.term == d["term"], PlanPrice.currency == d["currency"]))
     if row is None: row = PlanPrice(plan=d["plan"], term=d["term"], currency=d["currency"], amount=amount); session.add(row)
     else: row.amount = amount; row.active = True
@@ -973,12 +1279,14 @@ async def admin_grant_start(c: CallbackQuery, state: FSMContext, settings):
 
 
 @router.message(Flow.grant_user)
-async def admin_grant_user(m: Message, state: FSMContext, settings):
+async def admin_grant_user(m: Message, state: FSMContext, settings, session):
     if uid(m) not in settings.admin_user_ids: await state.clear(); await m.answer("Admin only"); return
     raw = (m.text or "").strip()
     if not raw.isdigit(): await m.answer("Telegram ID ကိန်းဂဏန်းထည့်ပါ။"); return
     await state.update_data(target_user=int(raw))
-    await m.answer("Plan ရွေးပါ။", reply_markup=inline([[("Free", "grantplan:free"), ("Plus", "grantplan:plus"), ("Lifetime", "grantplan:lifetime")]]))
+    plans = list(await session.scalars(select(MembershipPlan).where(MembershipPlan.active.is_(True)).order_by(MembershipPlan.sort_order)))
+    buttons = [[(p.name, f"grantplan:{p.code}")] for p in plans]
+    await m.answer("Plan ရွေးပါ။", reply_markup=inline(buttons))
     await state.set_state(Flow.grant_plan)
 
 
@@ -986,14 +1294,12 @@ async def admin_grant_user(m: Message, state: FSMContext, settings):
 async def admin_grant_plan(c: CallbackQuery, state: FSMContext, settings, session):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     plan = c.data.split(":")[1]
-    if plan not in ("free", "plus", "lifetime"): await c.answer("Invalid", show_alert=True); return
+    if not await session.scalar(select(MembershipPlan).where(MembershipPlan.code == plan, MembershipPlan.active.is_(True))): await c.answer("Invalid", show_alert=True); return
     await state.update_data(plan=plan)
-    if plan == "lifetime":
-        await finish_grant(c.message, state, c.from_user.id, None, session)
-    elif plan == "free":
+    if plan == "free":
         await finish_grant(c.message, state, c.from_user.id, None, session)
     else:
-        await ask(c.message, state, "Plus သက်တမ်းရက် အရေအတွက်ထည့်ပါ။", Flow.grant_days)
+        await ask(c.message, state, "Membership သက်တမ်းရက် အရေအတွက်ထည့်ပါ။", Flow.grant_days)
     await c.answer()
 
 
@@ -1026,4 +1332,167 @@ async def admin_grant_days(m: Message, state: FSMContext, session, settings):
     ent.expires_at = datetime.now(timezone.utc) + timedelta(days=int(raw))
     ent.granted_by = uid(m)
     await session.commit(); await state.clear()
-    await m.answer(f"✅ User {data['target_user']} ကို PLUS {raw} days Grant လုပ်ပြီးပါပြီ။", reply_markup=menu())
+    await m.answer(f"✅ User {data['target_user']} ကို {data['plan'].upper()} {raw} days Grant လုပ်ပြီးပါပြီ။", reply_markup=menu())
+
+
+# Membership administration: extend/revoke individual access and inspect/refund Stars orders.
+@router.callback_query(F.data.startswith("admin:extend:"))
+async def admin_extend_start(c: CallbackQuery, state: FSMContext, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("User ID မမှန်ပါ။", show_alert=True); return
+    target = int(raw)
+    user = await session.get(User, target)
+    if user is None:
+        await c.answer("User မတွေ့ပါ။", show_alert=True); return
+    ent = await session.get(Entitlement, target)
+    if ent is None or effective_plan(ent) == "free":
+        await c.answer("Paid Membership မရှိပါ။ Grant ကို အသုံးပြုပါ။", show_alert=True); return
+    if ent.expires_at is None:
+        await c.answer("ဤ Membership သည် Expiry မရှိပါ။ ရက်တိုးခြင်းက သက်တမ်းကို လျော့စေနိုင်သောကြောင့် မပြောင်းထားပါ။", show_alert=True); return
+    await state.clear()
+    await state.update_data(extend_user_id=target)
+    await ask(c.message, state, "Membership ကို ဘယ်နှရက် တိုးပေးမလဲ။ (1–36500)", Flow.admin_extend_days)
+    await c.answer()
+
+
+@router.message(Flow.admin_extend_days)
+async def admin_extend_days(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    raw = (m.text or "").strip()
+    if not raw.isdigit() or not 1 <= int(raw) <= 36500:
+        await m.answer("1 မှ 36500 အတွင်း ရက်အရေအတွက်ထည့်ပါ။"); return
+    data = await state.get_data()
+    target = data.get("extend_user_id")
+    ent = await session.get(Entitlement, target)
+    if ent is None or effective_plan(ent) == "free":
+        await state.clear(); await m.answer("Paid Membership မရှိတော့ပါ။"); return
+    now = datetime.now(timezone.utc)
+    expiry = ent.expires_at
+    if expiry is not None and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    base = expiry if expiry and expiry > now else now
+    ent.expires_at = base + timedelta(days=int(raw))
+    ent.granted_by = uid(m)
+    await session.commit()
+    await state.clear()
+    await m.answer(f"✅ User {target} ၏ {ent.plan.upper()} Membership ကို {raw} ရက် တိုးပြီးပါပြီ။\\nExpiry: {ent.expires_at:%Y-%m-%d}", reply_markup=menu(True))
+
+
+@router.callback_query(F.data.startswith("admin:revoke:"))
+async def admin_revoke_start(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("User ID မမှန်ပါ။", show_alert=True); return
+    target = int(raw)
+    ent = await session.get(Entitlement, target)
+    if ent is None or effective_plan(ent) == "free":
+        await c.answer("Paid Membership မရှိပါ။", show_alert=True); return
+    await c.message.answer(
+        f"User {target} ၏ {ent.plan.upper()} Membership ကို ပယ်ဖျက်ရန် သေချာပါသလား။",
+        reply_markup=inline([[( "အတည်ပြု ပယ်ဖျက်ရန်", f"admin:revokeconfirm:{target}")], [("Cancel", "admin:users")]])
+    )
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:revokeconfirm:"))
+async def admin_revoke_confirm(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("User ID မမှန်ပါ။", show_alert=True); return
+    target = int(raw)
+    ent = await session.get(Entitlement, target)
+    if ent is None:
+        await c.answer("Membership မတွေ့ပါ။", show_alert=True); return
+    ent.plan = "free"
+    ent.expires_at = None
+    ent.granted_by = uid(c)
+    await session.commit()
+    await c.message.answer(f"✅ User {target} Membership ကို Free သို့ ပြန်သတ်မှတ်ပြီးပါပြီ။")
+    await c.answer("Revoked")
+
+
+@router.callback_query(F.data.startswith("admin:order:"))
+async def admin_order_detail(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("Order ID မမှန်ပါ။", show_alert=True); return
+    order = await session.get(MembershipOrder, int(raw))
+    if order is None:
+        await c.answer("Order မတွေ့ပါ။", show_alert=True); return
+    body = (
+        f"💳 Membership Order #{order.id}\\nUser: {order.user_id}\\n"
+        f"Plan: {order.plan_code.upper()}\\nTerm: {order.term} months\\n"
+        f"Amount: {order.amount} {order.currency}\\nStatus: {order.status.upper()}\\n"
+        f"Created: {order.created_at}\\nPaid: {order.paid_at or '—'}\\n"
+        f"Charge ID: {order.telegram_payment_charge_id or '—'}"
+    )
+    buttons = []
+    if order.currency == "XTR" and order.status == "paid" and order.telegram_payment_charge_id:
+        buttons.append([("⭐ Refund Stars", f"admin:refund:{order.id}")])
+    buttons.append([("⬅️ Payment History", "admin:payments")])
+    await c.message.answer(body, reply_markup=inline(buttons))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:refund:"))
+async def admin_refund_start(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("Order ID မမှန်ပါ။", show_alert=True); return
+    order = await session.get(MembershipOrder, int(raw))
+    if order is None or order.currency != "XTR" or order.status != "paid" or not order.telegram_payment_charge_id:
+        await c.answer("Refund လုပ်နိုင်သော Paid Stars Order မဟုတ်ပါ။", show_alert=True); return
+    await c.message.answer(
+        f"Order #{order.id} အတွက် {order.amount} Stars ကို User {order.user_id} ထံ Refund လုပ်ရန် အတည်ပြုပါ။",
+        reply_markup=inline([[( "Refund အတည်ပြုရန်", f"admin:refundconfirm:{order.id}")], [("Cancel", f"admin:order:{order.id}")]])
+    )
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:refundconfirm:"))
+async def admin_refund_confirm(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("Order ID မမှန်ပါ။", show_alert=True); return
+    order = await session.get(MembershipOrder, int(raw))
+    if order is None or order.currency != "XTR" or order.status != "paid" or not order.telegram_payment_charge_id:
+        await c.answer("Refund လုပ်နိုင်သော Paid Stars Order မဟုတ်ပါ။", show_alert=True); return
+    try:
+        await c.bot.refund_star_payment(
+            user_id=order.user_id,
+            telegram_payment_charge_id=order.telegram_payment_charge_id,
+        )
+    except Exception:
+        await c.answer("Telegram Refund မအောင်မြင်ပါ။ Order ကို မပြောင်းထားပါ။", show_alert=True)
+        return
+    order.status = "refunded"
+    await session.commit()
+    await c.message.answer(
+        f"✅ Order #{order.id} — {order.amount} Stars Refund အောင်မြင်ပါပြီ။\\n"
+        "မှတ်ချက်: Membership သက်တမ်းကို အလိုအလျောက် မပြောင်းပါ။ လိုအပ်ပါက User Membership ကို သီးခြားစစ်ဆေးပါ။"
+    )
+    await c.answer("Refunded")
+
+
+@router.message(F.text == "/paysupport")
+async def membership_payment_support(m: Message, settings):
+    text = (
+        "💳 Membership Payment Support\\n"
+        "Telegram Stars Payment, Invoice သို့မဟုတ် Refund ပြဿနာရှိပါက Admin ကို ဆက်သွယ်ပါ။\\n"
+        "Telegram ID: " + str(uid(m))
+    )
+    await m.answer(text, reply_markup=menu(uid(m) in settings.admin_user_ids))
