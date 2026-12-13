@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, func, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 class Wallet(Base):
@@ -74,3 +74,16 @@ class PlanPrice(Base):
  currency:Mapped[str]=mapped_column(String(3)); amount:Mapped[Decimal]=mapped_column(Numeric(14,2))
  active:Mapped[bool]=mapped_column(Boolean,default=True)
  __table_args__=(UniqueConstraint("plan","term","currency",name="uq_plan_term_currency"),)
+
+
+class MembershipPlan(Base):
+ __tablename__="membership_plans"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
+ code:Mapped[str]=mapped_column(String(32),unique=True,index=True)
+ name:Mapped[str]=mapped_column(String(64))
+ description:Mapped[str]=mapped_column(String(500),default="")
+ features:Mapped[dict]=mapped_column(JSON,default=dict)
+ active:Mapped[bool]=mapped_column(Boolean,default=True)
+ sort_order:Mapped[int]=mapped_column(Integer,default=0)
+ created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+ updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now(),onupdate=func.now())
