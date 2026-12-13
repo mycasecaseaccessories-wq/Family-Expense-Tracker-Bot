@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app.db import User
 from app.extended_db import Entitlement
-from app.family_db import FamilyGroup, FamilyInvite, FamilyMember, FamilyTransaction
+from app.family_db import FamilyBudget, FamilyGroup, FamilyInvite, FamilyMember, FamilyTransaction
 from app.plans import effective_plan
 
 
@@ -256,3 +256,72 @@ async def get_family_transactions(session, user_id, limit=10):
         ).order_by(FamilyTransaction.created_at.desc()).limit(max(1, min(limit, 50)))
     )
     return family, list(rows)
+
+
+async def set_family_budget(session, user_id, currency, period, limit_amount):
+    family, member, entitled = await get_family_context(session, user_id)
+    if family is None or not entitled:
+        raise PermissionError("Family Plan သက်တမ်းရှိသော Workspace မရှိပါ။")
+    if currency not in SUPPORTED_CURRENCIES:
+        raise ValueError("Currency မမှန်ပါ။")
+    if period not in {"daily", "monthly"}:
+        raise ValueError("Budget Period မမှန်ပါ။")
+    amount = Decimal(str(limit_amount))
+    if not amount.is_finite() or amount <= 0:
+        raise ValueError("Budget Limit သည် သုညထက် ကြီးရပါမည်။")
+    row = await session.scalar(
+        select(FamilyBudget).where(
+            FamilyBudget.family_id == family.id,
+            FamilyBudget.currency == currency,
+            FamilyBudget.period == period,
+        )
+    )
+    if row is None:
+        row = FamilyBudget(
+            family_id=family.id,
+            currency=currency,
+            period=period,
+            limit_amount=amount,
+        )
+        session.add(row)
+    else:
+        row.limit_amount = amount
+    await session.commit()
+    return row
+
+
+async def get_family_budgets(session, user_id):
+    family, member, entitled = await get_family_context(session, user_id)
+    if family is None or not entitled:
+        raise PermissionError("Family Plan သက်တမ်းရှိသော Workspace မရှိပါ။")
+    rows = await session.scalars(
+        select(FamilyBudget).where(
+            FamilyBudget.family_id == family.id
+        ).order_by(FamilyBudget.currency, FamilyBudget.period)
+    )
+    return family, list(rows)
+
+
+async def get_family_budget_spend(session, user_id, currency, period, local_timezone):
+    family, member, entitled = await get_family_context(session, user_id)
+    if family is None or not entitled:
+        raise PermissionError("Family Plan သက်တမ်းရှိသော Workspace မရှိပါ။")
+    if currency not in SUPPORTED_CURRENCIES or period not in {"daily", "monthly"}:
+        raise ValueError("Budget Currency သို့မဟုတ် Period မမှန်ပါ။")
+    now_local = datetime.now(local_timezone)
+    if period == "daily":
+        start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        start_local = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    start_utc = start_local.astimezone(timezone.utc)
+    now_utc = now_local.astimezone(timezone.utc)
+    spent = await session.scalar(
+        select(func.coalesce(func.sum(FamilyTransaction.amount), 0)).where(
+            FamilyTransaction.family_id == family.id,
+            FamilyTransaction.kind == "expense",
+            FamilyTransaction.currency == currency,
+            FamilyTransaction.created_at >= start_utc,
+            FamilyTransaction.created_at <= now_utc,
+        )
+    )
+    return Decimal(str(spent))
