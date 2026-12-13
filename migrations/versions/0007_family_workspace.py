@@ -60,6 +60,18 @@ def upgrade():
     op.create_index("ix_family_transactions_family_id", "family_transactions", ["family_id"])
     op.create_index("ix_family_transactions_created_by_user_id", "family_transactions", ["created_by_user_id"])
     op.create_index("ix_family_transactions_created_at", "family_transactions", ["created_at"])
+
+    op.create_table(
+        "family_budgets",
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("family_id", sa.Integer(), sa.ForeignKey("family_groups.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("currency", sa.String(length=3), nullable=False),
+        sa.Column("period", sa.String(length=8), nullable=False),
+        sa.Column("limit_amount", sa.Numeric(14, 2), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.UniqueConstraint("family_id", "currency", "period", name="uq_family_budget_currency_period"),
+    )
+    op.create_index("ix_family_budgets_family_id", "family_budgets", ["family_id"])
     op.execute(
         "UPDATE membership_plans SET description = 'Shared household budget and transaction workspace' WHERE code = 'family'"
     )
@@ -69,6 +81,8 @@ def downgrade():
     op.execute(
         "UPDATE membership_plans SET description = 'Shared family workspace (feature rollout pending)' WHERE code = 'family'"
     )
+    op.drop_index("ix_family_budgets_family_id", table_name="family_budgets")
+    op.drop_table("family_budgets")
     op.drop_index("ix_family_transactions_created_at", table_name="family_transactions")
     op.drop_index("ix_family_transactions_created_by_user_id", table_name="family_transactions")
     op.drop_index("ix_family_transactions_family_id", table_name="family_transactions")
