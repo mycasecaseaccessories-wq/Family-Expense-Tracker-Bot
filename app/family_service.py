@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 
+from app.db import User
 from app.extended_db import Entitlement
 from app.family_db import FamilyGroup, FamilyInvite, FamilyMember, FamilyTransaction
 from app.plans import effective_plan
@@ -51,6 +52,9 @@ async def create_family(session, owner_user_id, name):
         raise ValueError("Family အမည်ကို 2 မှ 64 လုံးအတွင်း ထည့်ပါ။")
     if not await has_family_entitlement(session, owner_user_id):
         raise PermissionError("Family Plan လိုအပ်ပါသည်။")
+    await session.scalar(
+        select(User.id).where(User.id == owner_user_id).with_for_update()
+    )
     current = await session.scalar(
         select(FamilyMember).where(
             FamilyMember.user_id == owner_user_id,
@@ -84,6 +88,12 @@ async def create_invite(session, user_id):
         raise PermissionError("အသုံးပြုနိုင်သော Family Workspace မရှိပါ။")
     if member.role != "owner":
         raise PermissionError("Family Owner သာ Invite Code ဖန်တီးနိုင်ပါသည်။")
+    family = await session.scalar(
+        select(FamilyGroup).where(FamilyGroup.id == family.id).with_for_update()
+    )
+    family = await session.scalar(
+        select(FamilyGroup).where(FamilyGroup.id == family.id).with_for_update()
+    )
     active_count = await session.scalar(
         select(func.count()).select_from(FamilyMember).where(
             FamilyMember.family_id == family.id,
@@ -118,13 +128,16 @@ async def join_family(session, user_id, code):
     normalized = (code or "").strip().upper()
     if len(normalized) != 8 or any(ch not in "0123456789ABCDEF" for ch in normalized):
         raise ValueError("Invite Code သည် စာလုံး/နံပါတ် 8 လုံး ဖြစ်ရပါမည်။")
+    await session.scalar(
+        select(User.id).where(User.id == user_id).with_for_update()
+    )
     invite = await session.scalar(
         select(FamilyInvite).where(
             FamilyInvite.token_hash == _hash_invite(normalized),
             FamilyInvite.accepted_at.is_(None),
             FamilyInvite.revoked_at.is_(None),
             FamilyInvite.expires_at > _utcnow(),
-        )
+        ).with_for_update()
     )
     if invite is None:
         raise ValueError("Invite Code မမှန်ပါ သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။")
@@ -185,7 +198,7 @@ async def remove_family_member(session, owner_user_id, target_user_id):
             FamilyMember.family_id == family.id,
             FamilyMember.user_id == target_user_id,
             FamilyMember.status == "active",
-        )
+        ).with_for_update()
     )
     if target is None:
         raise ValueError("Family Member မတွေ့ပါ။")
