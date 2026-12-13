@@ -319,6 +319,9 @@ async def membership_successful_payment(message: Message, session, settings):
     if order.status == "paid":
         await message.answer("ဤ Payment ကို အရင်က အတည်ပြုပြီးပါပြီ။")
         return
+    if order.status != "pending":
+        await message.answer("ဤ Order သည် Pending မဟုတ်တော့ပါ။ Admin စစ်ဆေးရန် လိုအပ်ပါသည်။")
+        return
     if payment.currency != "XTR" or payment.total_amount != order.amount:
         await message.answer("Payment အချက်အလက် မကိုက်ညီပါ။ Admin ကို ဆက်သွယ်ပါ။")
         return
