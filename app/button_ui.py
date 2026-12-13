@@ -222,6 +222,10 @@ async def flow_cancel(c: CallbackQuery, state: FSMContext):
 async def plan_action(c: CallbackQuery, session, settings):
     action = c.data.split(":", 1)[1]
     ent = await session.get(Entitlement, uid(c))
+    if action == "back":
+        await c.message.answer("💎 Membership Plans", reply_markup=plan_keyboard())
+        await c.answer()
+        return
     if action == "current":
         body = f"လက်ရှိ Plan: {effective_plan(ent).upper()}\\nသက်တမ်း: {ent.expires_at or 'မကုန်ဆုံး'}" if ent else "လက်ရှိ Plan: FREE"
         await c.message.answer(body, reply_markup=plan_keyboard())
@@ -301,7 +305,7 @@ async def membership_pre_checkout(query: PreCheckoutQuery, session):
 
 
 @router.message(F.successful_payment)
-async def membership_successful_payment(message: Message, session):
+async def membership_successful_payment(message: Message, session, settings):
     payment = message.successful_payment
     order = await session.scalar(select(MembershipOrder).where(MembershipOrder.payload == payment.invoice_payload, MembershipOrder.user_id == uid(message)))
     if order is None:
@@ -335,6 +339,11 @@ async def membership_successful_payment(message: Message, session):
     order.telegram_payment_charge_id = payment.telegram_payment_charge_id
     order.paid_at = now
     await session.commit()
+    for admin_id in settings.admin_user_ids:
+        try:
+            await message.bot.send_message(admin_id, f"⭐ Stars Payment ရရှိပါပြီ\\nUser: {uid(message)}\\nPlan: {plan.name}\\nTerm: {order.term} months\\nAmount: {order.amount} XTR\\nOrder: #{order.id}")
+        except Exception:
+            pass
     await message.answer(f"✅ Payment အောင်မြင်ပါပြီ။\\nPlan: {plan.name}\\nသက်တမ်း: {order.term} လ\\nကုန်ဆုံးမည့်ရက်: {ent.expires_at:%Y-%m-%d}", reply_markup=menu())
 
 @router.callback_query(F.data.startswith("txwallet:"))
