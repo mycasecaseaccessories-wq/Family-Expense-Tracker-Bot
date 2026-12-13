@@ -97,6 +97,26 @@ class FamilyWorkspaceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "MMK", "Food",
             )
 
+    async def test_shared_budget_tracks_family_expenses_by_currency(self):
+        await self._create_family_and_join()
+        await set_family_budget(
+            self.session, self.owner_id, "MMK", "monthly", Decimal("1000.00")
+        )
+        await add_family_transaction(
+            self.session, self.member_id, "expense", Decimal("250.00"),
+            "MMK", "Groceries",
+        )
+        await add_family_transaction(
+            self.session, self.owner_id, "income", Decimal("5000.00"),
+            "MMK", "Salary",
+        )
+        family, budgets = await get_family_budgets(self.session, self.member_id)
+        self.assertEqual(len(budgets), 1)
+        spent = await get_family_budget_spend(
+            self.session, self.owner_id, "MMK", "monthly", timezone.utc
+        )
+        self.assertEqual(spent, Decimal("250.00"))
+
     async def test_owner_cannot_leave_without_transferring_ownership(self):
         await create_family(self.session, self.owner_id, "Home Budget")
         with self.assertRaises(PermissionError):
