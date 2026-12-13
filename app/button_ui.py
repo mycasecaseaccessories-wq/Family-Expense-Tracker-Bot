@@ -133,7 +133,8 @@ class Flow(StatesGroup):
     admin_plan_code = State()
     admin_plan_name = State()
     admin_plan_description = State()
-    admin_user_search = State()\n    admin_extend_days = State()
+    admin_user_search = State()
+    admin_extend_days = State()
 
 
 def uid(event):
