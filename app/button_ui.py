@@ -192,7 +192,7 @@ async def owned_wallet(session, user_id, wallet_id):
 async def plans_menu(m: Message, session, settings):
     ent = await session.get(Entitlement, uid(m))
     plans = list(await session.scalars(select(MembershipPlan).where(MembershipPlan.active.is_(True)).order_by(MembershipPlan.sort_order)))
-    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True)).order_by(PlanPrice.plan, PlanPrice.term, PlanPrice.currency)))
+    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.active.is_(True), PlanPrice.currency == "XTR").order_by(PlanPrice.plan, PlanPrice.term)))
     lines = ["💎 Membership Center", f"လက်ရှိ Plan: {effective_plan(ent).upper()}", ""]
     for plan in plans:
         lines.append(f"• {plan.name} — {plan.description or 'အသေးစိတ်မရှိသေးပါ'}")
@@ -235,7 +235,7 @@ async def plan_action(c: CallbackQuery, session, settings):
     plan = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == action, MembershipPlan.active.is_(True)))
     if plan is None:
         await c.answer("Plan မတွေ့ပါ သို့မဟုတ် ပိတ်ထားပါတယ်။", show_alert=True); return
-    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.plan == plan.code, PlanPrice.active.is_(True)).order_by(PlanPrice.term, PlanPrice.currency)))
+    prices = list(await session.scalars(select(PlanPrice).where(PlanPrice.plan == plan.code, PlanPrice.active.is_(True), PlanPrice.currency == "XTR").order_by(PlanPrice.term)))
     stars = [p for p in prices if p.currency == "XTR" and p.term in {"1", "3", "6", "12"}]
     body = f"{plan.name.upper()}\\n{plan.description or ''}"
     if prices:
@@ -1227,7 +1227,7 @@ async def admin_price_plan(c: CallbackQuery, state: FSMContext, settings):
 async def admin_price_term(c: CallbackQuery, state: FSMContext, settings):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.update_data(term=c.data.split(":")[1])
-    await c.message.answer("Currency ရွေးပါ။", reply_markup=pick_currency("pricecurrency"))
+    await c.message.answer("Telegram Digital Membership အတွက် Telegram Stars (XTR) ဈေးနှုန်းသာ သတ်မှတ်နိုင်ပါတယ်။", reply_markup=inline([[("⭐ Telegram Stars (XTR)", "pricecurrency:XTR")], [("❌ Cancel", "flow:cancel")]]))
     await c.answer()
 
 
