@@ -37,7 +37,8 @@ class FamilyFlow(StatesGroup):
     transaction_currency = State()
     transaction_category = State()
     transaction_note = State()
-    budget_currency = State()\n    budget_period = State()\n    budget_amount = State()
+    budget_currency = State()
+    budget_period = State()\n    budget_amount = State()
 
 
 def _uid(event):
@@ -263,6 +264,52 @@ async def family_transaction_currency(c: CallbackQuery, state: FSMContext):
     await state.update_data(currency=currency)
     await state.set_state(FamilyFlow.transaction_category)
     await c.message.answer("Category အမည်ထည့်ပါ။")
+    await c.answer()
+
+
+@router.callback_query(F.data == "family:budget")
+async def family_budget_view(c: CallbackQuery, session, settings):
+    try:
+        family, budgets = await get_family_budgets(session, _uid(c))
+    except PermissionError as exc:
+        await c.answer(str(exc), show_alert=True)
+        return
+    if not budgets:
+        body = f"{family.name} — Shared Budget မသတ်မှတ်ရသေးပါ။"
+    else:
+        lines = [f"💰 {family.name} — Shared Budgets"]
+        for budget in budgets:
+            spent = await get_family_budget_spend(
+                session, _uid(c), budget.currency, budget.period, settings.timezone
+            )
+            percent = min(100, float(spent / budget.limit_amount * 100))
+            lines.append(
+                f"• {budget.period.upper()} {budget.currency}: "
+                f"{spent:,.2f} / {budget.limit_amount:,.2f} ({percent:.1f}%)"
+            )
+        body = "\\n".join(lines)
+    await c.message.answer(
+        body,
+        reply_markup=_inline([
+            [("⚙️ Set / Update Budget", "family:budgetset")],
+            [("⬅️ Family Space", "family:home")],
+        ]),
+    )
+    await c.answer()
+
+
+@router.callback_query(F.data == "family:budgetset")
+async def family_budget_set_start(c: CallbackQuery, state: FSMContext, session):
+    family, member, entitled = await get_family_context(session, _uid(c))
+    if family is None or not entitled:
+        await c.answer("Active Family Workspace မရှိပါ။", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(FamilyFlow.budget_currency)
+    await c.message.answer(
+        "Shared Budget Currency ရွေးပါ။",
+        reply_markup=_family_currency(),
+    )
     await c.answer()
 
 
