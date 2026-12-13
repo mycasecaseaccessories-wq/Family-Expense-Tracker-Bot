@@ -931,7 +931,7 @@ async def admin_plan_toggle(c: CallbackQuery, settings, session):
 async def admin_price_start(c: CallbackQuery, state: FSMContext, settings):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.clear()
-    await c.message.answer("Plan ရွေးပါ။", reply_markup=inline([[("Plus", "priceplan:plus"), ("Lifetime", "priceplan:lifetime")], [("Cancel", "flow:cancel")]]))
+    await c.message.answer("Plan ရွေးပါ။", reply_markup=inline([[("Plus", "priceplan:plus"), ("Pro", "priceplan:pro")], [("Family", "priceplan:family")], [("Cancel", "flow:cancel")]]))
     await c.answer()
 
 
@@ -939,7 +939,7 @@ async def admin_price_start(c: CallbackQuery, state: FSMContext, settings):
 async def admin_price_plan(c: CallbackQuery, state: FSMContext, settings):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.update_data(plan=c.data.split(":")[1])
-    await c.message.answer("Term ရွေးပါ။", reply_markup=inline([[("Monthly", "priceterm:monthly"), ("Yearly", "priceterm:yearly"), ("Once", "priceterm:once")]]))
+    await c.message.answer("Term ရွေးပါ။", reply_markup=inline([[("1 Month", "priceterm:1"), ("3 Months", "priceterm:3")], [("6 Months", "priceterm:6"), ("12 Months", "priceterm:12")]]))
     await c.answer()
 
 
@@ -986,7 +986,7 @@ async def admin_grant_user(m: Message, state: FSMContext, settings):
     raw = (m.text or "").strip()
     if not raw.isdigit(): await m.answer("Telegram ID ကိန်းဂဏန်းထည့်ပါ။"); return
     await state.update_data(target_user=int(raw))
-    await m.answer("Plan ရွေးပါ။", reply_markup=inline([[("Free", "grantplan:free"), ("Plus", "grantplan:plus"), ("Lifetime", "grantplan:lifetime")]]))
+    await m.answer("Plan ရွေးပါ။", reply_markup=inline([[("Free", "grantplan:free"), ("Plus", "grantplan:plus")], [("Pro", "grantplan:pro"), ("Family", "grantplan:family")]]))
     await state.set_state(Flow.grant_plan)
 
 
