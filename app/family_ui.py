@@ -122,7 +122,10 @@ async def family_home_callback(c: CallbackQuery, session, state: FSMContext):
 
 @router.callback_query(F.data == "family:plans")
 async def family_plans(c: CallbackQuery):
-    await c.message.answer("Family Plan ဝယ်ယူမှုကို Shared Workspace အပြည့်အစုံ စစ်ဆေးပြီးမှ ဖွင့်ပေးပါမည်။")
+    await c.message.answer(
+        "👨‍👩‍👧‍👦 Family Plan ကို Plans & Membership မှ ရွေးချယ်ဝယ်ယူနိုင်ပါပြီ။",
+        reply_markup=_inline([[("Family Plan ကိုကြည့်ရန်", "plan:family")], [("⬅️ Family Space", "family:home")]]),
+    )
     await c.answer()
 
 
