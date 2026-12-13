@@ -262,6 +262,8 @@ async def set_family_budget(session, user_id, currency, period, limit_amount):
     family, member, entitled = await get_family_context(session, user_id)
     if family is None or not entitled:
         raise PermissionError("Family Plan သက်တမ်းရှိသော Workspace မရှိပါ။")
+    if member.role != "owner":
+        raise PermissionError("Family Owner သာ Shared Budget သတ်မှတ်နိုင်ပါသည်။")
     if currency not in SUPPORTED_CURRENCIES:
         raise ValueError("Currency မမှန်ပါ။")
     if period not in {"daily", "monthly"}:
