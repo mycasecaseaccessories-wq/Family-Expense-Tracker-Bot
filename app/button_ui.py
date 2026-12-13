@@ -1029,6 +1029,20 @@ async def admin_plans(c: CallbackQuery, settings, session):
     await c.answer()
 
 
+@router.callback_query(F.data.startswith("admin:planedit:"))
+async def admin_plan_edit_start(c: CallbackQuery, state: FSMContext, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    code = c.data.rsplit(":", 1)[1]
+    row = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code))
+    if row is None:
+        await c.answer("Plan မတွေ့ပါ။", show_alert=True); return
+    await state.clear()
+    await state.update_data(edit_plan_code=code)
+    await ask(c.message, state, f"Plan အမည်အသစ် ထည့်ပါ။ လက်ရှိ: {row.name}", Flow.admin_plan_name)
+    await c.answer()
+
+
 @router.callback_query(F.data == "admin:plancreate")
 async def admin_plan_create_start(c: CallbackQuery, state: FSMContext, settings):
     if uid(c) not in settings.admin_user_ids:
@@ -1060,8 +1074,13 @@ async def admin_plan_create_name(m: Message, state: FSMContext, settings):
     name = (m.text or "").strip()
     if not name or len(name) > 64:
         await m.answer("Plan အမည် 1-64 လုံး ထည့်ပါ။"); return
-    await state.update_data(new_plan_name=name)
-    await ask(m, state, "Plan Description ထည့်ပါ။", Flow.admin_plan_description)
+    data = await state.get_data()
+    if data.get("edit_plan_code"):
+        await state.update_data(edit_plan_name=name)
+        await ask(m, state, "Plan Description အသစ် ထည့်ပါ။", Flow.admin_plan_description)
+    else:
+        await state.update_data(new_plan_name=name)
+        await ask(m, state, "Plan Description ထည့်ပါ။", Flow.admin_plan_description)
 
 
 @router.message(Flow.admin_plan_description)
@@ -1072,13 +1091,23 @@ async def admin_plan_create_description(m: Message, state: FSMContext, settings,
     if len(description) > 500:
         await m.answer("Description ကို 500 လုံးအောက် ထည့်ပါ။"); return
     data = await state.get_data()
-    row = MembershipPlan(code=data["new_plan_code"], name=data["new_plan_name"],
-                         description=description, features={}, active=True,
-                         sort_order=10)
-    session.add(row)
-    await session.commit()
-    await state.clear()
-    await m.answer(f"✅ Plan {row.name} ဖန်တီးပြီးပါပြီ။ ဈေးနှုန်းနဲ့ Feature များကို Admin မှ ဆက်လက်သတ်မှတ်နိုင်ပါသည်။", reply_markup=menu(True))
+    if data.get("edit_plan_code"):
+        row = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == data["edit_plan_code"]))
+        if row is None:
+            await state.clear(); await m.answer("Plan မတွေ့ပါ။"); return
+        row.name = data["edit_plan_name"]
+        row.description = description
+        await session.commit()
+        await state.clear()
+        await m.answer(f"✅ Plan {row.code} ကို ပြင်ဆင်ပြီးပါပြီ။", reply_markup=menu(True))
+    else:
+        row = MembershipPlan(code=data["new_plan_code"], name=data["new_plan_name"],
+                             description=description, features={}, active=True,
+                             sort_order=10)
+        session.add(row)
+        await session.commit()
+        await state.clear()
+        await m.answer(f"✅ Plan {row.name} ဖန်တီးပြီးပါပြီ။ ဈေးနှုန်းနဲ့ Feature များကို Admin မှ ဆက်လက်သတ်မှတ်နိုင်ပါသည်။", reply_markup=menu(True))
 
 
 @router.callback_query(F.data.startswith("admin:plantoggle:"))
@@ -1098,10 +1127,13 @@ async def admin_plan_toggle(c: CallbackQuery, settings, session):
 
 
 @router.callback_query(F.data == "admin:price")
-async def admin_price_start(c: CallbackQuery, state: FSMContext, settings):
+async def admin_price_start(c: CallbackQuery, state: FSMContext, settings, session):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     await state.clear()
-    await c.message.answer("Plan ရွေးပါ။", reply_markup=inline([[("Plus", "priceplan:plus"), ("Pro", "priceplan:pro")], [("Family", "priceplan:family")], [("Cancel", "flow:cancel")]]))
+    plans = list(await session.scalars(select(MembershipPlan).where(MembershipPlan.active.is_(True)).order_by(MembershipPlan.sort_order)))
+    buttons = [[(p.name, f"priceplan:{p.code}")] for p in plans if p.code != "free"]
+    buttons += [[("Cancel", "flow:cancel")]]
+    await c.message.answer("Plan ရွေးပါ။", reply_markup=inline(buttons))
     await c.answer()
 
 
@@ -1151,12 +1183,14 @@ async def admin_grant_start(c: CallbackQuery, state: FSMContext, settings):
 
 
 @router.message(Flow.grant_user)
-async def admin_grant_user(m: Message, state: FSMContext, settings):
+async def admin_grant_user(m: Message, state: FSMContext, settings, session):
     if uid(m) not in settings.admin_user_ids: await state.clear(); await m.answer("Admin only"); return
     raw = (m.text or "").strip()
     if not raw.isdigit(): await m.answer("Telegram ID ကိန်းဂဏန်းထည့်ပါ။"); return
     await state.update_data(target_user=int(raw))
-    await m.answer("Plan ရွေးပါ။", reply_markup=inline([[("Free", "grantplan:free"), ("Plus", "grantplan:plus")], [("Pro", "grantplan:pro"), ("Family", "grantplan:family")]]))
+    plans = list(await session.scalars(select(MembershipPlan).where(MembershipPlan.active.is_(True)).order_by(MembershipPlan.sort_order)))
+    buttons = [[(p.name, f"grantplan:{p.code}")] for p in plans]
+    await m.answer("Plan ရွေးပါ။", reply_markup=inline(buttons))
     await state.set_state(Flow.grant_plan)
 
 
@@ -1164,12 +1198,12 @@ async def admin_grant_user(m: Message, state: FSMContext, settings):
 async def admin_grant_plan(c: CallbackQuery, state: FSMContext, settings, session):
     if uid(c) not in settings.admin_user_ids: await c.answer("Admin only", show_alert=True); return
     plan = c.data.split(":")[1]
-    if plan not in ("free", "plus", "pro", "family"): await c.answer("Invalid", show_alert=True); return
+    if not await session.scalar(select(MembershipPlan).where(MembershipPlan.code == plan, MembershipPlan.active.is_(True))): await c.answer("Invalid", show_alert=True); return
     await state.update_data(plan=plan)
     if plan == "free":
         await finish_grant(c.message, state, c.from_user.id, None, session)
     else:
-        await ask(c.message, state, "Plus သက်တမ်းရက် အရေအတွက်ထည့်ပါ။", Flow.grant_days)
+        await ask(c.message, state, "Membership သက်တမ်းရက် အရေအတွက်ထည့်ပါ။", Flow.grant_days)
     await c.answer()
 
 
@@ -1202,4 +1236,4 @@ async def admin_grant_days(m: Message, state: FSMContext, session, settings):
     ent.expires_at = datetime.now(timezone.utc) + timedelta(days=int(raw))
     ent.granted_by = uid(m)
     await session.commit(); await state.clear()
-    await m.answer(f"✅ User {data['target_user']} ကို PLUS {raw} days Grant လုပ်ပြီးပါပြီ။", reply_markup=menu())
+    await m.answer(f"✅ User {data['target_user']} ကို {data['plan'].upper()} {raw} days Grant လုပ်ပြီးပါပြီ။", reply_markup=menu())
