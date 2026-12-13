@@ -38,7 +38,8 @@ class FamilyFlow(StatesGroup):
     transaction_category = State()
     transaction_note = State()
     budget_currency = State()
-    budget_period = State()\n    budget_amount = State()
+    budget_period = State()
+    budget_amount = State()
 
 
 def _uid(event):
