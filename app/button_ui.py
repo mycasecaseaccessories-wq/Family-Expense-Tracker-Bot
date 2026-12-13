@@ -133,7 +133,7 @@ class Flow(StatesGroup):
     admin_plan_code = State()
     admin_plan_name = State()
     admin_plan_description = State()
-    admin_user_search = State()
+    admin_user_search = State()\n    admin_extend_days = State()
 
 
 def uid(event):
@@ -1049,7 +1049,12 @@ async def admin_user_search(m: Message, state: FSMContext, settings, session):
     await state.clear()
     await m.answer(
         f"👤 User Details\\nName: {user.first_name}\\nTelegram ID: {user.id}\\nPlan: {plan.upper()}\\nExpiry: {expiry or '—'}",
-        reply_markup=inline([[("🎟 Grant / Change Plan", "admin:grant")], [("⬅️ Admin Dashboard", "admin:home")]])
+        reply_markup=inline([
+            [("🎟 Grant / Change Plan", "admin:grant")],
+            [("➕ Extend Membership", f"admin:extend:{user.id}")],
+            [("⛔ Revoke Membership", f"admin:revoke:{user.id}")],
+            [("⬅️ Admin Dashboard", "admin:home")],
+        ])
     )
 
 
@@ -1060,14 +1065,17 @@ async def admin_payment_history(c: CallbackQuery, settings, session):
     total = await session.scalar(select(func.count()).select_from(MembershipOrder)) or 0
     orders = list(await session.scalars(select(MembershipOrder).order_by(MembershipOrder.created_at.desc()).limit(10)))
     lines = [f"💳 Payment History — {total} orders", ""]
+    buttons = []
     for order in orders:
         lines.append(
             f"#{order.id} · User {order.user_id} · {order.plan_code.upper()} {order.term}m · "
             f"{order.amount} {order.currency} · {order.status.upper()}"
         )
+        buttons.append([(f"Order #{order.id} · {order.status}", f"admin:order:{order.id}")])
     if not orders:
         lines.append("Payment မှတ်တမ်း မရှိသေးပါ။")
-    await c.message.answer("\\n".join(lines), reply_markup=inline([[("⬅️ Admin Dashboard", "admin:home")]]))
+    buttons.append([("⬅️ Admin Dashboard", "admin:home")])
+    await c.message.answer("\\n".join(lines), reply_markup=inline(buttons))
     await c.answer()
 
 @router.callback_query(F.data == "admin:home")
@@ -1318,3 +1326,164 @@ async def admin_grant_days(m: Message, state: FSMContext, session, settings):
     ent.granted_by = uid(m)
     await session.commit(); await state.clear()
     await m.answer(f"✅ User {data['target_user']} ကို {data['plan'].upper()} {raw} days Grant လုပ်ပြီးပါပြီ။", reply_markup=menu())
+
+
+# Membership administration: extend/revoke individual access and inspect/refund Stars orders.
+@router.callback_query(F.data.startswith("admin:extend:"))
+async def admin_extend_start(c: CallbackQuery, state: FSMContext, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("User ID မမှန်ပါ။", show_alert=True); return
+    target = int(raw)
+    user = await session.get(User, target)
+    if user is None:
+        await c.answer("User မတွေ့ပါ။", show_alert=True); return
+    ent = await session.get(Entitlement, target)
+    if ent is None or effective_plan(ent) == "free":
+        await c.answer("Paid Membership မရှိပါ။ Grant ကို အသုံးပြုပါ။", show_alert=True); return
+    await state.clear()
+    await state.update_data(extend_user_id=target)
+    await ask(c.message, state, "Membership ကို ဘယ်နှရက် တိုးပေးမလဲ။ (1–36500)", Flow.admin_extend_days)
+    await c.answer()
+
+
+@router.message(Flow.admin_extend_days)
+async def admin_extend_days(m: Message, state: FSMContext, settings, session):
+    if uid(m) not in settings.admin_user_ids:
+        await state.clear(); await m.answer("Admin only"); return
+    raw = (m.text or "").strip()
+    if not raw.isdigit() or not 1 <= int(raw) <= 36500:
+        await m.answer("1 မှ 36500 အတွင်း ရက်အရေအတွက်ထည့်ပါ။"); return
+    data = await state.get_data()
+    target = data.get("extend_user_id")
+    ent = await session.get(Entitlement, target)
+    if ent is None or effective_plan(ent) == "free":
+        await state.clear(); await m.answer("Paid Membership မရှိတော့ပါ။"); return
+    now = datetime.now(timezone.utc)
+    expiry = ent.expires_at
+    if expiry is not None and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    base = expiry if expiry and expiry > now else now
+    ent.expires_at = base + timedelta(days=int(raw))
+    ent.granted_by = uid(m)
+    await session.commit()
+    await state.clear()
+    await m.answer(f"✅ User {target} ၏ {ent.plan.upper()} Membership ကို {raw} ရက် တိုးပြီးပါပြီ။\\nExpiry: {ent.expires_at:%Y-%m-%d}", reply_markup=menu(True))
+
+
+@router.callback_query(F.data.startswith("admin:revoke:"))
+async def admin_revoke_start(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("User ID မမှန်ပါ။", show_alert=True); return
+    target = int(raw)
+    ent = await session.get(Entitlement, target)
+    if ent is None or effective_plan(ent) == "free":
+        await c.answer("Paid Membership မရှိပါ။", show_alert=True); return
+    await c.message.answer(
+        f"User {target} ၏ {ent.plan.upper()} Membership ကို ပယ်ဖျက်ရန် သေချာပါသလား။",
+        reply_markup=inline([[( "အတည်ပြု ပယ်ဖျက်ရန်", f"admin:revokeconfirm:{target}")], [("Cancel", "admin:users")]])
+    )
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:revokeconfirm:"))
+async def admin_revoke_confirm(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("User ID မမှန်ပါ။", show_alert=True); return
+    target = int(raw)
+    ent = await session.get(Entitlement, target)
+    if ent is None:
+        await c.answer("Membership မတွေ့ပါ။", show_alert=True); return
+    ent.plan = "free"
+    ent.expires_at = None
+    ent.granted_by = uid(c)
+    await session.commit()
+    await c.message.answer(f"✅ User {target} Membership ကို Free သို့ ပြန်သတ်မှတ်ပြီးပါပြီ။")
+    await c.answer("Revoked")
+
+
+@router.callback_query(F.data.startswith("admin:order:"))
+async def admin_order_detail(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("Order ID မမှန်ပါ။", show_alert=True); return
+    order = await session.get(MembershipOrder, int(raw))
+    if order is None:
+        await c.answer("Order မတွေ့ပါ။", show_alert=True); return
+    body = (
+        f"💳 Membership Order #{order.id}\\nUser: {order.user_id}\\n"
+        f"Plan: {order.plan_code.upper()}\\nTerm: {order.term} months\\n"
+        f"Amount: {order.amount} {order.currency}\\nStatus: {order.status.upper()}\\n"
+        f"Created: {order.created_at}\\nPaid: {order.paid_at or '—'}\\n"
+        f"Charge ID: {order.telegram_payment_charge_id or '—'}"
+    )
+    buttons = []
+    if order.currency == "XTR" and order.status == "paid" and order.telegram_payment_charge_id:
+        buttons.append([("⭐ Refund Stars", f"admin:refund:{order.id}")])
+    buttons.append([("⬅️ Payment History", "admin:payments")])
+    await c.message.answer(body, reply_markup=inline(buttons))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:refund:"))
+async def admin_refund_start(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("Order ID မမှန်ပါ။", show_alert=True); return
+    order = await session.get(MembershipOrder, int(raw))
+    if order is None or order.currency != "XTR" or order.status != "paid" or not order.telegram_payment_charge_id:
+        await c.answer("Refund လုပ်နိုင်သော Paid Stars Order မဟုတ်ပါ။", show_alert=True); return
+    await c.message.answer(
+        f"Order #{order.id} အတွက် {order.amount} Stars ကို User {order.user_id} ထံ Refund လုပ်ရန် အတည်ပြုပါ။",
+        reply_markup=inline([[( "Refund အတည်ပြုရန်", f"admin:refundconfirm:{order.id}")], [("Cancel", f"admin:order:{order.id}")]])
+    )
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("admin:refundconfirm:"))
+async def admin_refund_confirm(c: CallbackQuery, settings, session):
+    if uid(c) not in settings.admin_user_ids:
+        await c.answer("Admin only", show_alert=True); return
+    raw = c.data.rsplit(":", 1)[1]
+    if not raw.isdigit():
+        await c.answer("Order ID မမှန်ပါ။", show_alert=True); return
+    order = await session.get(MembershipOrder, int(raw))
+    if order is None or order.currency != "XTR" or order.status != "paid" or not order.telegram_payment_charge_id:
+        await c.answer("Refund လုပ်နိုင်သော Paid Stars Order မဟုတ်ပါ။", show_alert=True); return
+    try:
+        await c.bot.refund_star_payment(
+            user_id=order.user_id,
+            telegram_payment_charge_id=order.telegram_payment_charge_id,
+        )
+    except Exception:
+        await c.answer("Telegram Refund မအောင်မြင်ပါ။ Order ကို မပြောင်းထားပါ။", show_alert=True)
+        return
+    order.status = "refunded"
+    await session.commit()
+    await c.message.answer(
+        f"✅ Order #{order.id} — {order.amount} Stars Refund အောင်မြင်ပါပြီ။\\n"
+        "မှတ်ချက်: Membership သက်တမ်းကို အလိုအလျောက် မပြောင်းပါ။ လိုအပ်ပါက User Membership ကို သီးခြားစစ်ဆေးပါ။"
+    )
+    await c.answer("Refunded")
+
+
+@router.message(F.text == "/paysupport")
+async def membership_payment_support(m: Message, settings):
+    text = (
+        "💳 Membership Payment Support\\n"
+        "Telegram Stars Payment, Invoice သို့မဟုတ် Refund ပြဿနာရှိပါက Admin ကို ဆက်သွယ်ပါ။\\n"
+        "Telegram ID: " + str(uid(m))
+    )
+    await m.answer(text, reply_markup=menu(uid(m) in settings.admin_user_ids))
