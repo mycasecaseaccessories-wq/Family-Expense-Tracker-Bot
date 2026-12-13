@@ -87,3 +87,18 @@ class MembershipPlan(Base):
  sort_order:Mapped[int]=mapped_column(Integer,default=0)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
  updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now(),onupdate=func.now())
+
+
+class MembershipOrder(Base):
+ __tablename__="membership_orders"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
+ user_id:Mapped[int]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+ plan_code:Mapped[str]=mapped_column(String(32))
+ term:Mapped[str]=mapped_column(String(16))
+ currency:Mapped[str]=mapped_column(String(3),default="XTR")
+ amount:Mapped[int]=mapped_column(Integer)
+ payload:Mapped[str]=mapped_column(String(128),unique=True,index=True)
+ status:Mapped[str]=mapped_column(String(16),default="pending",index=True)
+ telegram_payment_charge_id:Mapped[str|None]=mapped_column(String(128),nullable=True,unique=True)
+ created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+ paid_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
