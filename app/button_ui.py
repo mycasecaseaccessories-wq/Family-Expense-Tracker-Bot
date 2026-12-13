@@ -1058,8 +1058,8 @@ async def admin_plan_create_code(m: Message, state: FSMContext, settings, sessio
         await state.clear(); await m.answer("Admin only"); return
     code = (m.text or "").strip().lower()
     import re
-    if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", code) or code in {"free", "plus", "pro", "family"}:
-        await m.answer("Code ကို အင်္ဂလိပ်စာလုံးနဲ့ စပြီး 2-32 လုံး ထည့်ပါ။ ရှိပြီးသား Plan Code မသုံးပါနဲ့။"); return
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,15}", code) or code in {"free", "plus", "pro", "family"}:
+        await m.answer("Code ကို အင်္ဂလိပ်စာလုံးနဲ့ စပြီး 2-16 လုံး ထည့်ပါ။ ရှိပြီးသား Plan Code မသုံးပါနဲ့။"); return
     exists = await session.scalar(select(MembershipPlan).where(MembershipPlan.code == code))
     if exists:
         await m.answer("ဒီ Plan Code ရှိပြီးသားပါ။"); return
@@ -1167,6 +1167,9 @@ async def admin_price_amount(m: Message, state: FSMContext, session, settings):
     try: amount = parse_amount(m.text or "")
     except ValueError as e: await m.answer(str(e)); return
     d = await state.get_data()
+    if d["currency"] == "XTR" and (amount <= 0 or amount != amount.to_integral_value()):
+        await m.answer("Telegram Stars ဈေးနှုန်းကို အပေါင်းကိန်းပြည့်သာ ထည့်နိုင်ပါတယ်။")
+        return
     row = await session.scalar(select(PlanPrice).where(PlanPrice.plan == d["plan"], PlanPrice.term == d["term"], PlanPrice.currency == d["currency"]))
     if row is None: row = PlanPrice(plan=d["plan"], term=d["term"], currency=d["currency"], amount=amount); session.add(row)
     else: row.amount = amount; row.active = True
