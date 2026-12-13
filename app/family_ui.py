@@ -305,6 +305,9 @@ async def family_budget_set_start(c: CallbackQuery, state: FSMContext, session):
     if family is None or not entitled:
         await c.answer("Active Family Workspace မရှိပါ။", show_alert=True)
         return
+    if member.role != "owner":
+        await c.answer("Family Owner သာ Shared Budget ပြင်ဆင်နိုင်ပါသည်။", show_alert=True)
+        return
     await state.clear()
     await state.set_state(FamilyFlow.budget_currency)
     await c.message.answer(
