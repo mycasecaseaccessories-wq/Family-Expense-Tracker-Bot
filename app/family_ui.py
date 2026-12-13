@@ -282,7 +282,7 @@ async def family_budget_view(c: CallbackQuery, session, settings):
             spent = await get_family_budget_spend(
                 session, _uid(c), budget.currency, budget.period, settings.timezone
             )
-            percent = min(100, float(spent / budget.limit_amount * 100))
+            percent = float(spent / budget.limit_amount * 100)
             lines.append(
                 f"• {budget.period.upper()} {budget.currency}: "
                 f"{spent:,.2f} / {budget.limit_amount:,.2f} ({percent:.1f}%)"
