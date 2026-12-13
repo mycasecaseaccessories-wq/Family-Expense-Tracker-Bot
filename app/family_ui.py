@@ -18,6 +18,9 @@ from app.family_service import (
     leave_family,
     list_family_members,
     remove_family_member,
+    get_family_budgets,
+    get_family_budget_spend,
+    set_family_budget,
 )
 from app.plans import effective_plan
 from app.extended_db import Entitlement
@@ -33,7 +36,8 @@ class FamilyFlow(StatesGroup):
     transaction_amount = State()
     transaction_currency = State()
     transaction_category = State()
-    transaction_note = State()\n    budget_currency = State()\n    budget_period = State()\n    budget_amount = State()
+    transaction_note = State()
+    budget_currency = State()\n    budget_period = State()\n    budget_amount = State()
 
 
 def _uid(event):
