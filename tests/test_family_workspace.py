@@ -120,6 +120,13 @@ class FamilyWorkspaceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(spent, Decimal("250.00"))
 
+    async def test_regular_member_cannot_change_shared_budget(self):
+        await self._create_family_and_join()
+        with self.assertRaises(PermissionError):
+            await set_family_budget(
+                self.session, self.member_id, "MMK", "monthly", Decimal("1000.00")
+            )
+
     async def test_owner_cannot_leave_without_transferring_ownership(self):
         await create_family(self.session, self.owner_id, "Home Budget")
         with self.assertRaises(PermissionError):
