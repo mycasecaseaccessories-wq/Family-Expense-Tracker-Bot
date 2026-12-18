@@ -1,26 +1,27 @@
-# New VPS Deployment Runbook
+# VPS Deployment and Release Runbook
 
-This runbook deploys the approved `feature/button-first-ui` code to a new VPS while preserving the old VPS and its database for rollback. It does not require sharing secrets in chat.
+This runbook deploys the approved `feature/button-first-ui` integration branch to a VPS while preserving the old VPS and database for rollback. It does not require sharing secrets in chat.
 
 ## Safety rules
 
 - Do not delete Docker volumes. Never run `docker compose down -v`.
 - Never overwrite the old VPS `.env` or database.
 - Never run two polling instances with the same Telegram bot token at the same time.
-- Do not paste `.env`, Telegram bot token, database password, SSH private key, or VPS password into chat or GitHub.
+- Do not paste `.env`, Telegram bot token, database password, SSH private key or VPS password into chat or GitHub.
 - Keep the old VPS and its database intact until the new VPS passes all smoke tests.
+- Take and verify a backup before applying migrations to production.
 
 ## New VPS prerequisites
 
 - Ubuntu 22.04 or 24.04 recommended.
-- Docker Engine and Docker Compose plugin installed.
-- Git and OpenSSH client installed.
-- DNS/domain and firewall are not required for Telegram long polling; allow outbound HTTPS and DNS. Keep PostgreSQL and Redis private (do not publish their ports).
-- A recent verified PostgreSQL backup copied securely from the old VPS.
+- Docker Engine, Docker Compose plugin, Git and OpenSSH client installed.
+- Telegram long polling needs outbound HTTPS and DNS. A public domain is not required.
+- PostgreSQL and Redis must remain on the private Docker network; do not publish their ports.
+- Have a recent verified PostgreSQL backup copied securely from the old VPS.
 
 ## 1. Prepare the new VPS
 
-Clone the release branch:
+Clone and check out the approved integration branch:
 
 ```bash
 git clone https://github.com/mycasecaseaccessories-wq/Family-Expense-Tracker-Bot.git
@@ -36,12 +37,12 @@ Set these values in the new VPS `.env`:
 
 - `BOT_TOKEN`: the existing Telegram bot token.
 - `POSTGRES_PASSWORD`: a new strong random password for the new VPS.
-- `DATABASE_URL`: same password as `POSTGRES_PASSWORD`, using host `db`.
-- `ADMIN_USER_IDS`: your Telegram numeric admin ID(s).
+- `DATABASE_URL`: use the same password as `POSTGRES_PASSWORD`, with host `db`.
+- `ADMIN_USER_IDS`: your Telegram numeric admin ID(s), comma-separated.
 - `TIMEZONE=Asia/Yangon`.
 - Keep the provided internal `REDIS_URL`.
 
-Do not reuse the old database password unless you have a specific reason. Do not upload `.env` to GitHub.
+Do not reuse the old database password unless there is a specific reason. Do not upload `.env` to GitHub.
 
 Validate configuration and build the image without starting the bot:
 
@@ -71,7 +72,7 @@ ls -lh backups/
 
 The database remains running while the bot is stopped. This prevents new Telegram transactions during the final dump.
 
-Copy the newest `expense_tracker_*.sql.gz` backup securely to the new VPS, for example with `scp`. Do not send the backup through public chat channels.
+Copy the newest `expense_tracker_*.sql.gz` backup securely to the new VPS (for example, with `scp`). Do not send the backup through public chat channels.
 
 ## 3. Restore on the new VPS
 
@@ -83,9 +84,11 @@ chmod 700 backups
 bash scripts/restore_database.sh backups/expense_tracker_YYYYMMDDTHHMMSSZ.sql.gz
 ```
 
-The restore script checks gzip integrity and refuses to restore over any database containing public tables. It never drops existing tables. If it refuses, stop and investigate; do not force it.
+The restore script checks gzip integrity and refuses to restore over a database containing public tables. It never drops existing tables. If it refuses, stop and investigate; do not force it.
 
-## 4. Start the new VPS bot
+For a brand-new installation with no existing user data, skip the restore step and let the application create the schema through Alembic.
+
+## 4. Start the new VPS bot and verify migrations
 
 ```bash
 docker compose up -d --build
@@ -96,11 +99,11 @@ docker compose exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB
 docker compose exec -T redis redis-cli ping
 ```
 
-The bot container applies Alembic migrations before polling. The expected migration head is `0004_transaction_wallet`.
+The expected Alembic migration head is `0007_family_workspace`. The bot applies pending migrations before it starts polling.
 
 If the bot exits, stop and inspect logs. Do not delete volumes or repeatedly restart it without diagnosis.
 
-## 5. Install daily backups
+## 5. Install and verify daily backups
 
 On the new VPS:
 
@@ -118,15 +121,24 @@ Backups are stored locally with restrictive permissions and a 14-day retention w
 
 From the owner's Telegram account, test:
 
-1. `/start` and the button menu.
-2. Add disposable MMK and THB income/expense records; verify the currencies remain separate.
+1. `/start`, the persistent button menu and private-chat navigation.
+2. Add disposable MMK and THB income/expense records; verify currencies remain separate.
 3. Check Today, Monthly, History, Search, Dashboard and Excel export.
-4. As a Plus/Lifetime user, create two wallets, add an opening balance, record a wallet-linked transaction, transfer funds, and verify both balances reconcile.
-5. Test debt, recurring schedule, savings goal, receipt upload/view, monthly report toggle and date-range export.
-6. Test edit/delete with disposable records.
-7. Confirm the configured admin can access the Admin Panel and a normal user cannot.
+4. Test wallet opening balances, wallet-linked transactions and transfers; verify both balances.
+5. Test debt, recurring schedules, savings goals, receipt upload/view, monthly report settings and date-range export.
+6. Test edit/delete using disposable records.
+7. Confirm the configured admin can access Admin Panel and an ordinary user cannot.
+8. As a Family Plan owner, create a Family Workspace, generate an invite, join from a second Telegram account, add shared income/expenses, configure a shared budget as owner and verify member access rules.
+9. Verify removed members lose shared access and personal ledgers remain private.
+10. Verify Free users can join an invited workspace but cannot create one; verify Family owner expiry locks shared data without deleting it.
 
-Do not test real payment collection: no payment gateway, verification, refunds or automatic paid-plan activation are implemented. Purchase requests notify admins and require manual payment verification before a plan is granted.
+### Membership and payment tests
+
+- Membership catalog must show Free, Plus, Pro and Family.
+- Prices are intentionally unset by default. Configure valid whole-number Telegram Stars (XTR) prices for 1/3/6/12 months in Admin Panel before self-service purchases are enabled.
+- Use Telegram's dedicated test environment to test invoice creation, pre-checkout validation, successful-payment activation, duplicate update handling, order history, `/paysupport` and a confirmed Stars refund.
+- Do not test with real Stars until test-environment flows and support/refund procedures have passed.
+- Admin manual grants are for complimentary/support/testing access. They are not an alternate payment checkout. KPay, Wave, bank-transfer and screenshot-based payments must not be offered for digital membership sales inside the Telegram bot.
 
 ## 7. Rollback
 
@@ -139,9 +151,11 @@ Keep the old VPS database and its `.env` unchanged. If the new VPS fails smoke t
 
 Never run both bots simultaneously with the same token.
 
-## Known scope limits
+## Known operational limits
 
-- Debt creation and repayments are tracked in a separate debt ledger; they are not automatically classified into income/expense totals.
+- Family owner plan expiry locks workspace access but retains stored family data; verify renewal behavior during smoke testing.
+- Debt creation and repayments are tracked in a separate debt ledger and are not automatically classified into income/expense totals.
 - Receipt images store Telegram file IDs.
 - Monitoring/alerting and encrypted off-site backup destination need host-specific configuration.
-- The tracker isolates data by Telegram user ID; it is not a shared family workspace with shared household accounts.
+- Only one active polling instance should use a bot token at a time.
+- Production deployment, real Telegram live payment tests and backup verification must be completed on the target host; GitHub CI success does not prove that the VPS is deployed.
