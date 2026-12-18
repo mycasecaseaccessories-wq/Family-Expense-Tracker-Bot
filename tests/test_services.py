@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from app.services import parse_amount
+from app.services import parse_amount, calculate_wallet_balance
 
 
 class ParseAmountTests(unittest.TestCase):
@@ -30,3 +30,20 @@ class ParseAmountTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WalletBalanceCalculationTests(unittest.TestCase):
+    def test_opening_balance_and_linked_transactions(self):
+        self.assertEqual(
+            calculate_wallet_balance("1000", "500", "200"),
+            Decimal("1300"),
+        )
+
+    def test_transfers_reconcile_between_wallets(self):
+        self.assertEqual(
+            calculate_wallet_balance("1000", "500", "200", "300", "400"),
+            Decimal("1200"),
+        )
+
+    def test_zero_activity_keeps_opening_balance(self):
+        self.assertEqual(calculate_wallet_balance("2500"), Decimal("2500"))
